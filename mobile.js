@@ -97,18 +97,83 @@ function queuePlan(q){
  const skipped=ready.filter(s=>q.skip.includes(s.id))
  return {pending,remaining,skipped,blocked:todo.filter(s=>!canQueue(s))}
 }
+// Android round trip. Only an opaque local run id and the ordered result codes return to the site.
+const batchKey=()=>queueKey()+':batch'
+function beginBatch(){
+ const {pending,remaining}=queuePlan(queueState())
+ if(pending||!remaining.length)return listGroup()
+ const ids=remaining.map(s=>s.id)
+ const key=batchKey()
+ const old=JSON.parse(localStorage.getItem(key)||'null')
+ const same=old?.checked===pack.checked&&JSON.stringify(old.ids)===JSON.stringify(ids)
+ const session=same?old.session:Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('')
+ const record={checked:pack.checked,ids,session}
+ localStorage.setItem(key,JSON.stringify(record))
+ const tickets=remaining.map(directTicket).join(',')
+ const fallback=new URL('./install.html?v=2',location.href)
+ launchBusiness('intent://batch#Intent;scheme=sharifa-report;package=ru.sharifa.feedback;S.session='+session+';S.batch='+tickets+';S.browser_fallback_url='+encodeURIComponent(fallback.href)+';end')
+}
+function automatic(s){return localStorage.getItem(sentKey(s)+':auto')===sent(s)&&!!sent(s)}
+function applyBatch(hash){
+ const m=/^#batch-([a-f0-9]{32})-([ams]{1,70})$/.exec(hash)
+ if(!m||!pack)return false
+ history.replaceState(null,'',location.pathname)
+ for(const group of pack.groups){
+  const key=queuePrefix+week+':'+pack.end+':'+group.id+':batch'
+  const run=JSON.parse(localStorage.getItem(key)||'null')
+  if(run?.session!==m[1]||run.checked!==pack.checked||m[2].length>run.ids.length)continue
+  const pupils=run.ids.map(id=>group.pupils.find(s=>s.id===id))
+  if(pupils.some(s=>!s))continue
+  current=group;filter='all'
+  const q=queueState(),time=new Date().toISOString()
+  let detected=0,skips=0
+  Array.from(m[2]).forEach((code,i)=>{
+   const s=pupils[i]
+   if(sent(s))return
+   if(code==='s'){
+    if(!q.skip.includes(s.id))q.skip.push(s.id)
+    skips++;return
+   }
+   if(code==='a'){
+    localStorage.setItem(sentKey(s)+':auto',time);detected++
+   }
+   localStorage.setItem(sentKey(s),time)
+   handedOff.delete(sentKey(s))
+   q.skip=q.skip.filter(id=>id!==s.id)
+   if(q.pending===s.id)q.pending=null
+  })
+  saveQueue(q)
+  localStorage.removeItem(key)
+  openGroup(group)
+  const p=page.querySelector('.panel')
+  add(p,'small','Распознано нажатий «Отправить» · '+detected+'  /  Пропущено · '+skips+'. Доставка не проверялась.','queueInfo')
+  return true
+ }
+ showGroups()
+ add(page.querySelector('.panel'),'p','Эта очередь уже учтена или открыта в другом браузере. Проверьте отметки в группе.')
+ return true
+}
+window.addEventListener('storage',e=>{
+ if(!pack||!e.key?.endsWith(':batch')||e.newValue!==null||sheet.open)return
+ if(current&&e.key===batchKey())listGroup()
+ else if(!current&&page.querySelector('input[type=search]'))showGroups()
+})
 function queueHome(p){
  const q=queueState(),{pending,remaining,skipped,blocked}=queuePlan(q)
  const size=remaining.length+(pending?1:0)
+ if(size&&!pending){
+  button(p,'Автопереход · '+size,beginBatch,'primary').id='auto-run'
+  add(p,'small','Android · Помощник 2.0. Отмечает нажатие «Отправить». Номер проверяете вы.','queueInfo')
+ }
  if(size||skipped.length){
-  const btn=button(p,pending?'Продолжить очередь':size?'Отправить по очереди · '+size:'Вернуться к пропущенным · '+skipped.length,()=>{
+  const btn=button(p,pending?'Продолжить очередь':size?'По очереди вручную · '+size:'Вернуться к пропущенным · '+skipped.length,()=>{
    const fresh=queueState()
    if(fresh.seq!==q.seq)return listGroup()
    if(!size)fresh.skip=[]
    if(pending)return showQueue()
    nextReport(fresh)
   },'primary')
-  btn.id='start-queue'
+  btn.id='start-queue';if(size&&!pending)btn.className='qskip'
  }
  if(blocked.length)add(p,'small','Без готового отчёта или номера · '+blocked.length,'queueInfo')
 }
@@ -145,7 +210,7 @@ function showQueue(){
  const {pending:s,remaining,skipped,blocked}=queuePlan(q)
  const done=count(current)
  const top=panel(s?'Проверка отправки':remaining.length?'Очередь на паузе':'Итоги отправки','ГРУППА № '+current.id+'  /  '+short(pack.start)+' – '+short(pack.end))
- add(top,'p','Отправлено '+done+' из '+current.pupils.length+' · Пропущено '+skipped.length)
+ add(top,'p','Отмечено '+done+' из '+current.pupils.length+' · Пропущено '+skipped.length)
  add(add(top,'div','','bar'),'i').style.width=100*done/current.pupils.length+'%'
  const same=()=>current&&location.hash==='#queue'&&q.seq===queueState().seq
  if(s){
@@ -190,7 +255,7 @@ function showQueue(){
    },'primary')
   }
   if(blocked.length)add(top,'div','Остались без отчёта · '+blocked.map(v=>v.full+' — '+(warning(v)||'нет готового изображения')).join(', '),'warn')
-  if(done===current.pupils.length)add(top,'p','Все отправки подтверждены.','queueOk')
+  if(done===current.pupils.length)add(top,'p','Все отчёты отмечены.','queueOk')
  }
  button(page,s?'Пауза · К списку группы':'К списку группы',closeQueue,'queueBack')
 }
@@ -201,6 +266,21 @@ function panel(title,subtitle){
  add(p,'div',subtitle,'eyebrow');add(p,'h1',title)
  return p
 }
+let allSearch='',groupSearch=''
+function normalizeQuery(value){
+ return String(value).toLowerCase().replace(/ё/g,'е').replace(/[^а-яa-z0-9]+/gu,' ').trim()
+}
+function matchesName(value,parts){
+ const normalized=normalizeQuery(value)
+ return parts.every(part=>normalized.includes(part))
+}
+function searchField(root,label,value){
+ const field=add(root,'input','','lookup')
+ field.type='search';field.placeholder=label;field.value=value;field.autocomplete='off'
+ field.spellcheck=false;field.setAttribute('autocorrect','off');field.setAttribute('aria-label',label)
+ field.onkeydown=e=>{if(e.key==='Enter')field.blur()}
+ return field
+}
 function showGroups(){
  sessionStorage.removeItem(queuePrefix+'active')
  current=null;filter='all';scrollTo(0,0)
@@ -209,21 +289,39 @@ function showGroups(){
  add(p,'p',pack.groups.length+' групп · '+n+' учеников')
  add(p,'small','Сверка с дневником '+stamp(pack.checked)+' МСК')
  if(pack.end!==day())add(p,'div','Архив за '+short(pack.start)+' – '+short(pack.end)+'. Проверьте период перед отправкой.','warn')
- const q=add(p,'input');q.type='search';q.placeholder='Преподаватель, группа или время';q.setAttribute('aria-label',q.placeholder)
+ const q=searchField(p,'Ученик, группа, преподаватель',allSearch)
  const list=add(page,'div')
  function draw(){
   list.replaceChildren()
+  allSearch=q.value
+  const term=normalizeQuery(q.value),parts=term.split(' ')
+  const hits=term?pack.groups.flatMap(g=>g.pupils.filter(s=>matchesName(s.full,parts)).map(s=>({g,s}))):[]
+  hits.sort((a,b)=>a.s.full.localeCompare(b.s.full,'ru'))
+  if(hits.length)add(list,'div','Ученики · '+hits.length,'resultLabel')
+  for(const {g,s} of hits){
+   const done=localStorage.getItem('feedback-v1:'+week+':'+g.id+':'+s.id)
+   const item=add(list,'div','','item'+(done?' sent':''))
+   const pick=()=>{openGroup(g,s.full)}
+   const b=button(item,s.full,()=>{pick();chooseAction(s)},'foundPupil')
+   add(b,'small','Группа № '+g.id+' · '+g.time+' · '+g.teacher)
+   add(b,'small',done?'✓ Отмечено':!s.contact?'Телефон не указан':android?'Открыть в WhatsApp Business':'Открыть отчёт')
+   b.disabled=android&&(!s.confirmed||!/^7\d{10}$/.test(s.contact))
+   button(item,'⋯',()=>{pick();details(s)},'more').setAttribute('aria-label','Просмотр · '+s.full+' · '+g.id)
+  }
+  let first=true
   for(const g of pack.groups){
-   if(![g.teacher,g.id,g.time].join(' ').toLowerCase().includes(q.value.toLowerCase().trim()))continue
+   if(!matchesName([g.teacher,g.id,g.time].join(' '),parts))continue
+   if(hits.length&&first)add(list,'div','Группы','resultLabel')
+   first=false
    const c=count(g),item=add(list,'div','','item'+(c&&c===g.pupils.length?' sent':''))
    const b=button(item,'',()=>openGroup(g))
    b.style.display='flex';b.style.alignItems='center';b.style.gap='12px'
    add(b,'span',g.time,'time')
    const info=add(b,'span',g.teacher)
-   add(info,'small','Группа № '+g.id+' · Отправлено '+c+' из '+g.pupils.length)
+   add(info,'small','Группа № '+g.id+' · Отмечено '+c+' из '+g.pupils.length)
    add(item,'span','›','badge');item.onclick=e=>{if(!b.contains(e.target))b.click()}
   }
-  if(!list.children.length)add(list,'p','Таких групп нет.')
+  if(!list.children.length)add(list,'p','Ничего не найдено. Попробуйте часть имени или фамилии.','resultLabel')
  }
  q.oninput=draw;draw()
  const d=add(page,'details');add(d,'summary','Как отправить отчёт')
@@ -231,7 +329,8 @@ function showGroups(){
 
  button(page,'Обновить данные',()=>onboard())
 }
-function openGroup(group){
+function openGroup(group,query=''){
+ groupSearch=query
  current=group;filter='all';scrollTo(0,0)
  if(location.hash!=='#group')history.pushState(null,'','#group')
  listGroup()
@@ -241,11 +340,11 @@ function listGroup(){
  const g=current,p=panel(g.teacher,'ГРУППА № '+g.id+'   /   '+g.time)
  p.prepend(button(document.createDocumentFragment(),'‹ Все группы',()=>{history.replaceState(null,'',location.pathname);showGroups()}))
  const c=count(g)
- add(p,'p',short(pack.start)+' – '+short(pack.end)+' · Отправлено '+c+' из '+g.pupils.length)
+ add(p,'p',short(pack.start)+' – '+short(pack.end)+' · Отмечено '+c+' из '+g.pupils.length)
  add(add(p,'div','','bar'),'i').style.width=(100*c/Math.max(1,g.pupils.length))+'%'
  if(android){
   const hasImages=g.pupils.some(s=>directTicket(s))
-  if(hasImages)queueHome(p)
+  if(hasImages)queueHome(add(p,'div','','queueActions'))
   add(p,'small',hasImages?'Имя → WhatsApp Business с отчётом · ⋯ Подробности':'Имя → чат WhatsApp Business без фото · ⋯ Подробности')
   if(pack.end!==day())add(p,'small','Архив за '+short(pack.start)+' – '+short(pack.end)+'. Сверьте дату отчёта.')
  }else{
@@ -256,18 +355,27 @@ function listGroup(){
    button(settings,viaChat()?'Меню телефона с готовым фото':'Чат с текстом и фото в буфере обмена',()=>{localStorage.setItem(modeKey,viaChat()?'share':'chat');listGroup()},'import-file')
   }
  }
+ const search=searchField(p,'Поиск ученика в группе',groupSearch)
  const tabs=add(page,'div','','tabs')
- for(const [key,title] of [['all','Все'],['todo','Остались'],['done','Отправлены']]){
+ for(const [key,title] of [['all','Все'],['todo','Остались'],['done','Отмечены']]){
   const b=button(tabs,title,()=>{filter=key;listGroup()});b.setAttribute('aria-pressed',String(filter===key))
  }
  const list=add(page,'div')
+ function drawPupils(){
+ list.replaceChildren()
+ groupSearch=search.value
+ const term=normalizeQuery(groupSearch),parts=term.split(' ')
+ const queue=p.querySelector('.queueActions')
+ if(queue)queue.hidden=!!term
+ if(term)button(list,'Показать всю группу',()=>{search.value='';drawPupils()},'resetLookup')
  for(const s of g.pupils){
+  if(!matchesName(s.full,parts))continue
   const done=sent(s),problem=warning(s)
   if(filter==='todo'&&done||filter==='done'&&!done)continue
   const item=add(list,'div','','item'+(done?' sent':''))
   const b=button(item,s.full,()=>chooseAction(s),'pupil')
   b.disabled=android&&(!s.confirmed||!/^7\d{10}$/.test(s.contact))
-  add(b,'small',done?'✓ Отправлено · '+stamp(done):s.contact?'Родитель · +'+s.contact:'Телефон не указан')
+  add(b,'small',done?(automatic(s)?'✓ Нажато «Отправить»':'✓ Отмечено · '+stamp(done)):s.contact?'Родитель · +'+s.contact:'Телефон не указан')
   const marks=add(b,'span','','marks')
   for(const l of s.lessons.filter(l=>l.date>=pack.start)){
    add(marks,'span',short(l.date)+'  '+(l.a===0?'Н':l.a==null?'?':l.gradeLabel||l.v||'✓'),l.a===0?'miss':l.a==null?'unknown':'')
@@ -281,7 +389,9 @@ function listGroup(){
   }
   button(item,'⋯',()=>details(s),'more').setAttribute('aria-label','Просмотр · '+s.full)
  }
- if(!list.children.length)add(list,'p',filter==='todo'?'Все отчёты отправлены.':'Нет отмеченных отчётов.')
+ if(!list.querySelector('.item'))add(list,'p',term?'В этом списке совпадений нет.':filter==='todo'?'Все отчёты отмечены.':'Нет отмеченных отчётов.','resultLabel')
+ }
+ search.oninput=drawPupils;drawPupils()
  add(page,'small','Н — пропуск, ? — нет отметки, ✓ — присутствовал без оценки.','sub')
 }
 function prepare(s){
@@ -335,8 +445,8 @@ function details(s,reason){
  if(reason)add(box,'p',reason)
  const reports=prepare(s),done=sent(s)
  if(done){
-  add(box,'p','✓ Подтверждено '+stamp(done)+' МСК')
-  button(box,'Отменить мою отметку',()=>{localStorage.removeItem(sentKey(s));sheet.close();listGroup()})
+  add(box,'p',automatic(s)?'✓ Распознано нажатие «Отправить». Доставка не подтверждена.':'✓ Подтверждено '+stamp(done)+' МСК')
+  button(box,'Отменить мою отметку',()=>{localStorage.removeItem(sentKey(s));localStorage.removeItem(sentKey(s)+':auto');sheet.close();listGroup()})
  }
  if(directTicket(s))button(box,'Открыть в WhatsApp Business',()=>directChat(s),'primary')
  if(!done&&canSend(s)&&navigator.canShare?.({files:reports.map(r=>r.file)}))button(box,'Поделиться отчётом',()=>share(s,reports),'primary')
@@ -390,7 +500,7 @@ async function unpack({key,bytes}){
 function activate(p){
  pack=p;week=monday(p.end);$('lock').hidden=false
  $('lock').textContent='Устройство'
- if(!resumeQueue())showGroups()
+ if(!applyBatch(location.hash)&&!resumeQueue())showGroups()
 }
 async function connect(records){
  const info={key:await crypto.subtle.importKey('raw',b64(records[0]),'AES-GCM',false,['decrypt']),bytes:b64(records.slice(1).join(''))}
@@ -496,7 +606,7 @@ $('lock').onclick=()=>{
   if(!confirm('Стереть с этого устройства загруженные группы и отметки отправки?'))return
   await device('clear');dispatchTable=null;sessionStorage.removeItem(queuePrefix+'active')
   for(const k of Object.keys(localStorage))if(k.startsWith('feedback-v1:'))localStorage.removeItem(k)
-  sheet.close();box.replaceChildren();pack=current=null;$('lock').hidden=true
+  sheet.close();box.replaceChildren();allSearch=groupSearch='';pack=current=null;$('lock').hidden=true
   history.replaceState(null,'',location.pathname);directory()
  })
  button(box,'Закрыть',()=>sheet.close())
@@ -603,7 +713,7 @@ async function startDevice(token=readFragment(location.hash),id){
  if(run!==bootRun)return
  if(!saved)return directory()
  // Only clean the URL after a successful durable save. A reload during startup must keep the fragment.
- if(stored&&location.hash&&location.hash!=='#queue')history.replaceState(null,'',location.pathname)
+ if(stored&&location.hash&&location.hash!=='#queue'&&!location.hash.startsWith('#batch-'))history.replaceState(null,'',location.pathname)
  dispatchTable=await loadDispatch(access,saved)
  if(run!==bootRun)return
  activate(saved)
@@ -612,6 +722,7 @@ async function startDevice(token=readFragment(location.hash),id){
  if(!stored)add(page.querySelector('.panel'),'div','Браузер не сохранил доступ. В следующий раз откройте личную ссылку.','warn')
 }
 window.addEventListener('hashchange',()=>{
+ if(location.hash.startsWith('#batch-')&&pack){applyBatch(location.hash);return}
  if(readFragment(location.hash))startDevice().catch(()=>directory())
 })
 startDevice().catch(()=>directory('Откройте ссылку в обычном браузере.'))
