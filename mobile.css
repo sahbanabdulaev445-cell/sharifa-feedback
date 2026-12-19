@@ -11,6 +11,10 @@
 .queueOk{font-weight:650;color:#087341}
 #sheet .byNumber{width:100%}
 
+.helperUpdate{display:block;color:#07695e;font-size:13px;min-height:40px;padding:10px 6px;margin:6px 0}
+.dayFilters{display:flex;flex-wrap:wrap;gap:6px;margin:12px 0}
+.dayFilters button{font-size:13px;font-weight:600;min-height:40px;padding:8px 11px;background:white;border:1px solid #d5e5e0;border-radius:20px}
+.dayFilters [aria-pressed=true]{background:#086a5a;border-color:#086a5a;color:white}
 .lookup{background:#f2f8f7 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23086a5a' stroke-width='2' stroke-linecap='round'%3E%3Ccircle cx='10' cy='10' r='7'/%3E%3Cpath d='M15 15L21 21'/%3E%3C/svg%3E") 12px center/19px no-repeat;border:1px solid #cce0db;padding:12px 6px 12px 38px;min-height:50px}
 .lookup:focus{background-color:white;outline:2px solid #0c8b74}
 .lookup::placeholder{font-size:clamp(13px,3.8vw,15px);color:#4b6a66}
