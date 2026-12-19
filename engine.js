@@ -68,8 +68,9 @@ function calc(p){
  const stuck=D.role!=='teacher'&&known&&days(D.today,s.events[0].date)>=30&&next&&!done.some(t=>days(D.today,t.last.date)<30)
  const monthStart=date.slice(0,7)+'-01'
  const month=stat(history.filter(l=>l.date.slice(0,10)>=monthStart))
+ const monthTitle='Оценки за '+new Date(monthStart+'T00:00:00Z').toLocaleDateString('ru-RU',{month:'long',timeZone:'UTC'})
  const monthLabel='С '+new Date(monthStart+'T00:00:00Z').toLocaleDateString('ru-RU',{day:'numeric',month:'long',timeZone:'UTC'})
- return {history,month,monthLabel,all:stat(history),program,list,done,fresh,delta,next,current,old,drop,late,stuck,attention:drop||stuck||current.miss>=2,progress:known&&program.approved?pct(done.length)+'%':'—',stage:known?next?.stage||'Завершено':'Уточнить уровень'}
+ return {history,month,monthTitle,monthLabel,all:stat(history),program,list,done,fresh,delta,next,current,old,drop,late,stuck,attention:drop||stuck||current.miss>=2,progress:known&&program.approved?pct(done.length)+'%':'—',stage:known?next?.stage||'Завершено':'Уточнить уровень'}
 }
 
 function periodText(){
@@ -89,7 +90,7 @@ const gradeTypes={
 }
 function datedGrades(c,week=false){
  const end=range(0)
- const entries=c.history.filter(l=>week?days(end,l.date)<7:(Number.isFinite(l.v)||l.a===0))
+ const entries=c.history.filter(l=>week?days(end,l.date)<7:l.date.slice(0,7)===end.slice(0,7)&&(Number.isFinite(l.v)||l.a===0))
   .sort((a,b)=>(a.date+(a.time||'')).localeCompare(b.date+(b.time||'')))
  return entries.map(({date,time,v,a,gradeLabel},i)=>{
   const marked=Number.isFinite(v)
@@ -97,7 +98,7 @@ function datedGrades(c,week=false){
   const weekday=['Вс','Пн','Вт','Ср','Чт','Пт','Сб'][new Date(date).getUTCDay()]
   const same=entries[i-1]?.date===date||entries[i+1]?.date===date
   const label=marked?(gradeLabel||fmt(v)):a===0?(week?'Пропуск':'Н'):a===1?'Без оценки':'Нет отметки'
-  const stamp=week?short(date):short(date)+'.'+date.slice(2,4)
+  const stamp=short(date)
   return {light,base,ink,marked,label,stamp,weekday,when:same&&time?time.slice(0,5):weekday}
  })
 }
@@ -357,8 +358,8 @@ function make(logo){
   const h=39+count*48
   card(y,h,'#e1f4ef','#b3dbd1',15,570)
   icon('history',26,y+9,brand,19)
-  text(more?'Оценки за всё время · продолжение':'Оценки за всё время',52,y+18,16,brand,true,'left',302)
-  text((c.all.miss>0?'Н — пропуск    ·    ':'')+'Средняя '+fmt(c.all.avg),571,y+18,14,brand,true,'right',211)
+  text(c.monthTitle+(more?' · продолжение':''),52,y+18,16,brand,true,'left',302)
+  text((c.month.miss>0?'Н — пропуск    ·    ':'')+'Средняя '+fmt(c.month.avg),571,y+18,14,brand,true,'right',211)
   if(!entries.length){
    text('Нет оценок',300,y+57,15,muted,false,'center')
   }

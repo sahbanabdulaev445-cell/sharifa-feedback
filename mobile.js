@@ -12,22 +12,47 @@ const short=d=>d.slice(5,10).split('-').reverse().join('.')
 const stamp=d=>new Date(d).toLocaleString('ru-RU',{timeZone:'Europe/Moscow',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})
 let pack,current,week,filter='all',started=false
 const intro='Ассаляму алейкум! Отправляем вам еженедельный отчёт школы «Шарифа»'
-const message=s=>intro+' за '+short(pack.start)+' – '+short(pack.end)+'. Ученик — '+s.name+' В отчёте вы найдёте оценки и посещаемость по датам. Если у вас есть вопросы, с радостью ответим.'
+const message=s=>intro+' за '+short(pack.start)+' – '+short(pack.end)+'. Ученик — '+s.name+' В отчёте вы найдёте оценки и посещаемость по датам.'
 const chatLink=s=>'https://wa.me/'+s.contact+'?text='+encodeURIComponent(message(s))
 const modeKey='sharifa-send-method'
+const android=/Android/i.test(navigator.userAgent)
 function viaChat(){return localStorage.getItem(modeKey)==='chat'}
-function chooseAction(s){
- if(sent(s)||warning(s))return details(s)
- if(!viaChat()&&navigator.share&&navigator.canShare)return share(s)
- const reports=prepare(s)
- if(!viaChat()||reports.length!==1||!navigator.clipboard?.write||!window.ClipboardItem)return details(s)
- if(started)return
+function directTicket(s){
+ if(!android||typeof dispatchFor!=='function'||!['android','business'].includes(localStorage.getItem(modeKey)))return ''
+ return dispatchFor(current,s)
+}
+const handedOff=new Set()
+function directChat(s){
+ const ticket=directTicket(s)
+ if(!ticket||started||sent(s)||!canSend(s))return false
  started=true
+ const business=localStorage.getItem(modeKey)==='business'
+ const fallback=new URL('./install.html',location.href)
+ const uri='intent://send#Intent;scheme=sharifa-report;package=ru.sharifa.feedback;S.ticket='+ticket+';S.client='+(business?'business':'regular')+';S.browser_fallback_url='+encodeURIComponent(fallback.href)+';end'
+ if(sheet.open)sheet.close()
+ handedOff.add(sentKey(s))
+ listGroup()
+ try{location.href=uri}finally{setTimeout(()=>{started=false},650)}
+ return true
+}
+function copyAndChat(s,reports){
+ if(reports.length!==1||!navigator.clipboard?.write||!window.ClipboardItem)return share(s,reports)
+ started=true
+ const group=current
  const item=new ClipboardItem({'image/png':reports[0].file})
  navigator.clipboard.write([item]).then(()=>{
+  if(current!==group||sent(s)||!canSend(s))return
   confirmation(s)
   location.href=chatLink(s)
- },()=>details(s,'Не удалось скопировать PNG. Скачайте его перед переходом в чат.')).finally(()=>{started=false})
+ },()=>{if(current===group)details(s,'Не удалось скопировать PNG. Можно передать его через меню телефона.')}).finally(()=>{started=false})
+}
+function chooseAction(s){
+ if(started)return
+ if(sent(s)||warning(s)||handedOff.has(sentKey(s)))return details(s)
+ if(directChat(s))return
+ const reports=prepare(s)
+ if(viaChat()||!navigator.canShare?.({files:reports.map(r=>r.file)}))return copyAndChat(s,reports)
+ return share(s,reports)
 }
 const sentKey=s=>'feedback-v1:'+week+':'+current.id+':'+s.id
 function sent(s){return localStorage.getItem(sentKey(s))}
@@ -72,7 +97,7 @@ function showGroups(){
  }
  q.oninput=draw;draw()
  const d=add(page,'details');add(d,'summary','Как отправить отчёт')
- add(d,'p','Нажмите имя ученика. Если на телефоне доступна передача файлов, выберите WhatsApp и сверьте родителя с номером в списке. В меню ⋯ можно открыть чат с текстом и прикрепить скачанный PNG. Вернувшись, подтвердите отправку. Зелёная отметка хранится на этом устройстве отдельно по неделям.')
+ add(d,'p','Нажмите на имя ученика. В браузере выберите WhatsApp и нужного родителя. На Android с помощником отчёт открывается прямо в WhatsApp. Проверьте получателя, нажмите «Отправить» и подтвердите отправку после возврата.')
 
  button(page,'Обновить данные',()=>onboard())
 }
@@ -88,12 +113,21 @@ function listGroup(){
  const c=count(g)
  add(p,'p',short(pack.start)+' – '+short(pack.end)+' · Отправлено '+c+' из '+g.pupils.length)
  add(add(p,'div','','bar'),'i').style.width=(100*c/Math.max(1,g.pupils.length))+'%'
- add(p,'small','Нажмите имя для отправки. Меню ⋯ откроет карточку и чат родителя.')
- if(navigator.clipboard?.write&&window.ClipboardItem){
+ const direct=android&&typeof dispatchFor==='function'&&g.pupils.some(s=>directTicket(s))
+ add(p,'small',direct?'Нажмите на имя для перехода в WhatsApp. Сверьте номер перед отправкой.':viaChat()?'Нажмите на имя и вставьте скопированную картинку в чат.':'Нажмите на имя, чтобы передать готовое изображение с текстом.')
+ if((android&&typeof dispatchFor==='function')||navigator.clipboard?.write&&window.ClipboardItem){
   const settings=add(p,'details')
-  add(settings,'summary',viaChat()?'Отправка · Чат родителя':'Отправка · Меню телефона')
-  add(settings,'p','В режиме чата изображение попадёт в буфер обмена устройства. Вставьте его в WhatsApp и проверьте адресата. Текст и фото могут отправляться отдельно.')
-  button(settings,viaChat()?'Вернуть меню телефона':'Копировать PNG и открывать чат',()=>{localStorage.setItem(modeKey,viaChat()?'share':'chat');listGroup()})
+  add(settings,'summary',direct?'Отправка · '+(localStorage.getItem(modeKey)==='business'?'WhatsApp Business':'WhatsApp'):viaChat()?'Отправка · Чат родителя':'Способ отправки')
+  const mode=(label,value)=>button(settings,label,()=>{localStorage.setItem(modeKey,value);listGroup()},'import-file')
+  if(android&&typeof dispatchFor==='function'){
+   link(settings,'Установить помощник для Android','./install.html')
+   if(g.pupils.some(s=>dispatchFor(g,s))){
+    mode('WhatsApp с помощником','android')
+    mode('WhatsApp Business с помощником','business')
+   }else add(settings,'small','Помощник рассчитан на сохранённые отчёты пилотной недели.')
+  }
+  mode('Меню телефона с готовым фото','share')
+  if(navigator.clipboard?.write&&window.ClipboardItem)mode('Чат с текстом и фото в буфере обмена','chat')
  }
  const tabs=add(page,'div','','tabs')
  for(const [key,title] of [['all','Все'],['todo','Остались'],['done','Отправлены']]){
@@ -111,6 +145,11 @@ function listGroup(){
    add(marks,'span',short(l.date)+'  '+(l.a===0?'Н':l.a==null?'?':l.gradeLabel||l.v||'✓'),l.a===0?'miss':l.a==null?'unknown':'')
   }
   if(problem&&!done)add(b,'small','Проверить · '+problem)
+  if(!done&&handedOff.has(sentKey(s))){
+   item.style.flexWrap='wrap'
+   const ack=button(item,'✓ Отметить отправленным',()=>{handedOff.delete(sentKey(s));confirmSent(s)},'primary')
+   ack.style.order=2;ack.style.flexBasis='100%'
+  }
   button(item,'⋯',()=>details(s),'more').setAttribute('aria-label','Просмотр · '+s.full)
  }
  if(!list.children.length)add(list,'p',filter==='todo'?'Все отчёты отправлены.':'Нет отмеченных отчётов.')
@@ -164,6 +203,7 @@ function details(s,reason){
   add(box,'p','✓ Подтверждено '+stamp(done)+' МСК')
   button(box,'Отменить мою отметку',()=>{localStorage.removeItem(sentKey(s));sheet.close();listGroup()})
  }
+ if(!done&&canSend(s)&&directTicket(s))button(box,'Открыть в WhatsApp',()=>directChat(s),'primary')
  if(!done&&canSend(s)&&navigator.canShare?.({files:reports.map(r=>r.file)}))button(box,'Поделиться отчётом',()=>share(s,reports),'primary')
  add(box,'p',message(s),'message')
  for(const [i,r] of reports.entries()){
@@ -221,6 +261,7 @@ async function connect(records){
  const p=await unpack(info)
  if(pack&&p.checked<pack.checked)throw Error('older')
  await device('save',info)
+ dispatchTable=null
  stopScan()
  activate(p)
 }
@@ -317,7 +358,7 @@ $('lock').onclick=()=>{
  button(box,'Загрузить свежие данные',()=>{sheet.close();onboard()},'primary')
  button(box,'Отключить устройство',async()=>{
   if(!confirm('Стереть с этого устройства загруженные группы и отметки отправки?'))return
-  await device('clear')
+  await device('clear');dispatchTable=null
   for(const k of Object.keys(localStorage))if(k.startsWith('feedback-v1:'))localStorage.removeItem(k)
   sheet.close();box.replaceChildren();pack=current=null;$('lock').hidden=true
   history.replaceState(null,'',location.pathname);directory()
@@ -375,14 +416,36 @@ function readFragment(raw){
  const part=value.split('#').pop().trim().replace(/[\u200B-\u200F\uFEFF\s]/g,'').replace(/^(?:key=|\/)/,'')
  return /^[\w-]{43}=?$/.test(part)?part.slice(0,43):''
 }
+let dispatchTable=null
+function dispatchFor(g,s){
+ const v=dispatchTable?.[g.id+'-'+s.id]
+ return v&&s.contact===v.phone&&/^[a-f0-9]{24}\.[A-Za-z0-9_-]{43}$/.test(v.ticket)?v.ticket:''
+}
+async function loadDispatch(info,record){
+ if(!android||!info||record.checked!=='2026-12-19T14:50:56.400Z')return null
+ try{
+  const res=await fetch('./dispatch.dat',{referrerPolicy:'no-referrer',credentials:'omit',redirect:'error',signal:AbortSignal.timeout(4500)})
+  if(!res.ok)return null
+  const bytes=new Uint8Array(await res.arrayBuffer())
+  const plain=await crypto.subtle.decrypt({name:'AES-GCM',iv:bytes.slice(0,12)},info.key,bytes.slice(12))
+  const table=JSON.parse(new TextDecoder().decode(plain))
+  return table.checked===record.checked?table.tickets:null
+ }catch{return null}
+}
+if(android){
+ const mode=new URL(location.href).searchParams.get('wa')
+ if(['android','business'].includes(mode))localStorage.setItem(modeKey,mode)
+ else if(!localStorage.getItem('sharifa-business-v1'))localStorage.setItem(modeKey,'business')
+ localStorage.setItem('sharifa-business-v1','1')
+}
 let bootRun=0
 async function startDevice(token=readFragment(location.hash),id){
  const run=++bootRun
  if(sheet.open)sheet.close()
  stopScan()
  panel('Открываем группы…','ШАРИФА')
- let saved
- try{const entry=await device('read');if(entry)saved=await unpack(entry)}catch{}
+ let saved,access
+ try{access=await device('read');if(access)saved=await unpack(access)}catch{}
  await reportEngine.ready
  if(run!==bootRun)return
  let stored=true
@@ -397,7 +460,7 @@ async function startDevice(token=readFragment(location.hash),id){
    if(run!==bootRun)return
    if(!saved||saved.checked<incoming.checked){
     try{await device('save',info)}catch{stored=false}
-    saved=incoming
+    saved=incoming;access=info
    }
   }catch{
    if(!saved&&run===bootRun){
@@ -413,6 +476,8 @@ async function startDevice(token=readFragment(location.hash),id){
  if(!saved)return directory()
  // Only clean the URL after a successful durable save. A reload during startup must keep the fragment.
  if(stored&&location.hash)history.replaceState(null,'',location.pathname)
+ dispatchTable=await loadDispatch(access,saved)
+ if(run!==bootRun)return
  activate(saved)
  const g=id&&saved.groups.find(g=>g.id===id)
  if(g)openGroup(g)
