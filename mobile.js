@@ -23,7 +23,7 @@ function directTicket(s){
 }
 const handedOff=new Set()
 function launchBusiness(uri){location.href=uri}
-function directChat(s){
+function directChat(s,inQueue=false){
  if(!android||!s.confirmed||!/^7\d{10}$/.test(s.contact))return false
  const ticket=directTicket(s)
  const fallback=new URL('./install.html',location.href)
@@ -32,7 +32,7 @@ function directChat(s){
   :'intent://send?phone='+s.contact+'#Intent;scheme=whatsapp;package=com.whatsapp.w4b;end'
  if(sheet.open)sheet.close()
  launchBusiness(uri)
- if(ticket&&!sent(s)&&!handedOff.has(sentKey(s))){
+ if(!inQueue&&ticket&&!sent(s)&&!handedOff.has(sentKey(s))){
   handedOff.add(sentKey(s))
   listGroup()
  }
@@ -69,6 +69,132 @@ function warning(s){
  if(lessons.some(t=>t.a==null))return 'Не заполнена явка за '+lessons.filter(t=>t.a==null).map(t=>short(t.date)).join(', ')+'. Проверьте отчёт.'
  return ''
 }
+// Only a deliberate confirmation counts. Android returning to the browser is not a receipt.
+const queuePrefix='feedback-v1:queue:'
+const queueKey=()=>queuePrefix+week+':'+pack.end+':'+current.id
+function queueState(){
+ try{
+  const q=JSON.parse(localStorage.getItem(queueKey()))
+  if(q?.checked===pack.checked&&Array.isArray(q.skip)&&Number.isSafeInteger(q.seq))return q
+ }catch{}
+ return {checked:pack.checked,skip:[],pending:null,seq:0}
+}
+function saveQueue(q){
+ q.seq++
+ localStorage.setItem(queueKey(),JSON.stringify(q))
+}
+function businessNumber(s){
+ if(!s.confirmed||!/^7\d{10}$/.test(s.contact))return
+ const url='https://wa.me/'+s.contact
+ launchBusiness('intent://send?phone='+s.contact+'#Intent;scheme=whatsapp;package=com.whatsapp.w4b;S.browser_fallback_url='+encodeURIComponent(url)+';end')
+}
+const canQueue=s=>!!directTicket(s)&&canSend(s)
+function queuePlan(q){
+ const todo=current.pupils.filter(s=>!sent(s))
+ const ready=todo.filter(canQueue)
+ const pending=ready.find(s=>s.id===q.pending)
+ const remaining=ready.filter(s=>s!==pending&&!q.skip.includes(s.id))
+ const skipped=ready.filter(s=>q.skip.includes(s.id))
+ return {pending,remaining,skipped,blocked:todo.filter(s=>!canQueue(s))}
+}
+function queueHome(p){
+ const q=queueState(),{pending,remaining,skipped,blocked}=queuePlan(q)
+ const size=remaining.length+(pending?1:0)
+ if(size||skipped.length){
+  const btn=button(p,pending?'Продолжить очередь':size?'Отправить по очереди · '+size:'Вернуться к пропущенным · '+skipped.length,()=>{
+   const fresh=queueState()
+   if(fresh.seq!==q.seq)return listGroup()
+   if(!size)fresh.skip=[]
+   if(pending)return showQueue()
+   nextReport(fresh)
+  },'primary')
+  btn.id='start-queue'
+ }
+ if(blocked.length)add(p,'small','Без готового отчёта или номера · '+blocked.length,'queueInfo')
+}
+function queueUrl(){
+ if(location.hash!=='#queue')history.replaceState(null,'',location.pathname+'#queue')
+ sessionStorage.setItem(queuePrefix+'active',queueKey())
+}
+function closeQueue(){
+ sessionStorage.removeItem(queuePrefix+'active')
+ history.replaceState(null,'',location.pathname+'#group')
+ listGroup()
+ scrollTo(0,0)
+}
+function resumeQueue(){
+ const active=sessionStorage.getItem(queuePrefix+'active')
+ if(!android||location.hash!=='#queue'||!active)return false
+ const group=pack.groups.find(g=>active===queuePrefix+week+':'+pack.end+':'+g.id)
+ if(!group)return false
+ current=group;filter='all'
+ showQueue()
+ return true
+}
+function nextReport(q){
+ const student=queuePlan(q).remaining[0]
+ q.pending=student?.id??null
+ saveQueue(q)
+ showQueue()
+ if(student)directChat(student,true)
+}
+function showQueue(){
+ queueUrl()
+ scrollTo(0,0)
+ const q=queueState()
+ const {pending:s,remaining,skipped,blocked}=queuePlan(q)
+ const done=count(current)
+ const top=panel(s?'Проверка отправки':remaining.length?'Очередь на паузе':'Итоги отправки','ГРУППА № '+current.id+'  /  '+short(pack.start)+' – '+short(pack.end))
+ add(top,'p','Отправлено '+done+' из '+current.pupils.length+' · Пропущено '+skipped.length)
+ add(add(top,'div','','bar'),'i').style.width=100*done/current.pupils.length+'%'
+ const same=()=>current&&location.hash==='#queue'&&q.seq===queueState().seq
+ if(s){
+  const card=add(page,'section','','panel queueCard')
+  add(card,'small','Текущий отчёт')
+  add(card,'h2',s.full)
+  add(card,'strong','+'+s.contact,'number')
+  const note=warning(s)
+  if(note)add(card,'div',note,'warn')
+  add(card,'p','Сверьте номер в WhatsApp. Подтвердите только отправленный отчёт.')
+  const action=remaining.length?'Отправил → следующий':'Отправил → итог'
+  const finish=ok=>{
+   if(!same()||!canQueue(s)||sent(s))return showQueue()
+   if(ok){
+    localStorage.setItem(sentKey(s),new Date().toISOString())
+    handedOff.delete(sentKey(s))
+   }else q.skip.push(s.id)
+   q.pending=null
+   nextReport(q)
+  }
+  const ack=button(card,action,()=>finish(true),'primary')
+  ack.id='queue-ack'
+  const advance=button(card,remaining.length?'Пропустить → следующий':'Пропустить без отметки',()=>finish(false),'qskip')
+  // An accidental second tap must not mark the next family as contacted.
+  for(const btn of [ack,advance]){
+   btn.disabled=true
+   setTimeout(()=>{btn.disabled=false},800)
+  }
+  if(remaining.length)add(card,'small','Далее · '+remaining[0].full)
+  const tools=add(page,'div','','panel queueTools')
+  add(tools,'b','WhatsApp просит выбрать получателя?')
+  add(tools,'small','Откройте чат по номеру и проверьте его. Затем вернитесь сюда и повторите передачу отчёта.')
+  button(tools,'Чат по номеру',()=>same()?businessNumber(s):showQueue(),'byNumber')
+  button(tools,'Повторить с фото',()=>same()?directChat(s,true):showQueue(),'again')
+ }else{
+  if(remaining.length)button(top,'Продолжить · '+remaining.length,()=>same()?nextReport(q):showQueue(),'primary')
+  if(skipped.length){
+   add(top,'p','Пропущены · '+skipped.map(v=>v.full).join(', '))
+   button(top,'Пройти пропущенных ещё раз',()=>{
+    if(!same())return showQueue()
+    q.skip=[];nextReport(q)
+   },'primary')
+  }
+  if(blocked.length)add(top,'div','Остались без отчёта · '+blocked.map(v=>v.full+' — '+(warning(v)||'нет готового изображения')).join(', '),'warn')
+  if(done===current.pupils.length)add(top,'p','Все отправки подтверждены.','queueOk')
+ }
+ button(page,s?'Пауза · К списку группы':'К списку группы',closeQueue,'queueBack')
+}
+
 function panel(title,subtitle){
  page.replaceChildren()
  const p=add(page,'div','','panel')
@@ -76,6 +202,7 @@ function panel(title,subtitle){
  return p
 }
 function showGroups(){
+ sessionStorage.removeItem(queuePrefix+'active')
  current=null;filter='all';scrollTo(0,0)
  const p=panel('Выберите группу',pack.branch.toUpperCase()+'   /   ПН · СР · ПТ')
  const n=new Set(pack.groups.flatMap(g=>g.pupils.map(s=>s.id))).size
@@ -118,6 +245,7 @@ function listGroup(){
  add(add(p,'div','','bar'),'i').style.width=(100*c/Math.max(1,g.pupils.length))+'%'
  if(android){
   const hasImages=g.pupils.some(s=>directTicket(s))
+  if(hasImages)queueHome(p)
   add(p,'small',hasImages?'Имя → WhatsApp Business с отчётом · ⋯ Подробности':'Имя → чат WhatsApp Business без фото · ⋯ Подробности')
   if(pack.end!==day())add(p,'small','Архив за '+short(pack.start)+' – '+short(pack.end)+'. Сверьте дату отчёта.')
  }else{
@@ -146,6 +274,7 @@ function listGroup(){
   }
   if(problem&&!done)add(b,'small',problem.replace(' Проверьте отчёт.',''))
   if(!done&&handedOff.has(sentKey(s))){
+   button(item,'Чат по номеру',()=>businessNumber(s),'byNumber').style.cssText='order:3;flex:1 0 100%'
    item.style.flexWrap='wrap'
    const ack=button(item,'✓ Отметить отправленным',()=>{handedOff.delete(sentKey(s));confirmSent(s)},'primary')
    ack.style.order=2;ack.style.flexBasis='100%'
@@ -172,6 +301,11 @@ function openSheet(s){
 }
 function confirmSent(s){
  if(!canSend(s))return
+ const q=queueState()
+ if(q.pending===s.id||q.skip.includes(s.id)){
+  if(q.pending===s.id)q.pending=null
+  q.skip=q.skip.filter(id=>id!==s.id);saveQueue(q)
+ }
  localStorage.setItem(sentKey(s),new Date().toISOString())
  sheet.close();listGroup()
 }
@@ -195,6 +329,7 @@ function share(s,prepared){
 }
 function details(s,reason){
  openSheet(s)
+ if(android&&s.confirmed&&s.contact)button(box,'Чат по номеру · +'+s.contact,()=>businessNumber(s),'byNumber')
  const note=warning(s)
  if(note)add(box,'div',note,'warn')
  if(reason)add(box,'p',reason)
@@ -255,7 +390,7 @@ async function unpack({key,bytes}){
 function activate(p){
  pack=p;week=monday(p.end);$('lock').hidden=false
  $('lock').textContent='Устройство'
- showGroups()
+ if(!resumeQueue())showGroups()
 }
 async function connect(records){
  const info={key:await crypto.subtle.importKey('raw',b64(records[0]),'AES-GCM',false,['decrypt']),bytes:b64(records.slice(1).join(''))}
@@ -359,7 +494,7 @@ $('lock').onclick=()=>{
  button(box,'Загрузить свежие данные',()=>{sheet.close();onboard()},'primary')
  button(box,'Отключить устройство',async()=>{
   if(!confirm('Стереть с этого устройства загруженные группы и отметки отправки?'))return
-  await device('clear');dispatchTable=null
+  await device('clear');dispatchTable=null;sessionStorage.removeItem(queuePrefix+'active')
   for(const k of Object.keys(localStorage))if(k.startsWith('feedback-v1:'))localStorage.removeItem(k)
   sheet.close();box.replaceChildren();pack=current=null;$('lock').hidden=true
   history.replaceState(null,'',location.pathname);directory()
@@ -468,7 +603,7 @@ async function startDevice(token=readFragment(location.hash),id){
  if(run!==bootRun)return
  if(!saved)return directory()
  // Only clean the URL after a successful durable save. A reload during startup must keep the fragment.
- if(stored&&location.hash)history.replaceState(null,'',location.pathname)
+ if(stored&&location.hash&&location.hash!=='#queue')history.replaceState(null,'',location.pathname)
  dispatchTable=await loadDispatch(access,saved)
  if(run!==bootRun)return
  activate(saved)
