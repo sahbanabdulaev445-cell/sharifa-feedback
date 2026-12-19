@@ -326,10 +326,49 @@ window.onpopstate=()=>{stopScan();sheet.close();pack?showGroups():onboard()}
 window.addEventListener('pagehide',stopScan)
 $('logo').innerHTML=reportEngine.logo
 navigator.serviceWorker?.register('./sw.js').catch(()=>{})
-;(async()=>{
- try{
-  const saved=await device('read')
-  await reportEngine.ready
-  if(saved)activate(await unpack(saved));else onboard()
- }catch{onboard('Хранилище недоступно. Откройте приложение в обычном режиме браузера.')}
-})()
+// The fragment is private and is removed before rendering or navigating.
+async function startDevice(){
+ let token=location.hash.slice(1)
+ if(token)history.replaceState(null,'',location.pathname)
+ const direct=/^[\w-]{43}$/.test(token)
+ panel('Открываем группы…','ШАРИФА')
+ let saved
+ try{const entry=await device('read');if(entry)saved=await unpack(entry)}catch{}
+ await reportEngine.ready
+ if(direct&&(!saved||saved.checked<'2026-12-19T14:50:56.400Z')){
+  try{
+   const key=await crypto.subtle.importKey('raw',b64(token.replace(/-/g,'+').replace(/_/g,'/')+'='),'AES-GCM',false,['decrypt'])
+   token=''
+   const res=await fetch('./snapshot.dat',{credentials:'omit',cache:'no-store',redirect:'error',referrerPolicy:'no-referrer'})
+   if(!res.ok)throw Error()
+   const info={key,bytes:new Uint8Array(await res.arrayBuffer())}
+   const incoming=await unpack(info)
+   if(!saved||saved.checked<incoming.checked){
+    let stored=true
+    try{await device('save',info)}catch{stored=false}
+    activate(incoming)
+    if(!stored)add(page.querySelector('.panel'),'div','Браузер не сохранил доступ. В следующий раз откройте личную ссылку.','warn')
+    return
+   }
+  }catch{
+   if(!saved){
+    const p=panel('Не удалось открыть группы','ШАРИФА')
+    add(p,'p','Проверьте интернет и ещё раз откройте полную личную ссылку.')
+    return
+   }
+  }
+ }
+ if(saved)return activate(saved)
+ if(location.pathname.endsWith('/open.html')){
+  const p=panel('Нужна личная ссылка','ШАРИФА')
+  add(p,'p','Откройте полную ссылку из сообщения на своём телефоне.')
+ }else onboard()
+}
+window.addEventListener('hashchange',()=>{
+ if(/^#[\w-]{43}$/.test(location.hash)){
+  stopScan()
+  if(sheet.open)sheet.close()
+  startDevice().catch(()=>onboard())
+ }
+})
+startDevice().catch(()=>onboard('Не удалось открыть данные. Повторите вход по личной ссылке.'))
