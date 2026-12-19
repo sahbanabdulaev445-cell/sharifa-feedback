@@ -178,6 +178,8 @@ function details(s,reason){
  }
 }
 
+const groupIndex=[[420,8],[441,8],[449,14],[442,8],[445,8],[450,7],[443,13],[446,4],[451,10],[447,10],[452,5],[448,7],[453,11],[454,10]]
+
 // Public, data-free shell. Transfers and decryption happen exclusively on the enrolled device.
 const storeName='sharifa-feedback-v1'
 async function device(op,value){
@@ -280,14 +282,7 @@ async function scan(){
   }
  }catch(e){stopScan();onboard(e.name==='NotAllowedError'?'Нет доступа к камере. Разрешите его в браузере или выберите файл.':problem(e))}
 }
-function onboard(note=''){
- stopScan()
- const p=panel(pack?'Обновить группы':'Подключите группы','ШКОЛА КОРАНА')
- add(p,'p','На компьютере откройте «Подключить телефон.html». Нажмите «Показать данные для телефона» и наведите камеру на экран.')
- if(note)add(p,'p',note,'warn')
- button(p,'Подключить группы',scan,'primary')
- const file=add(p,'input');file.type='file';file.hidden=true
- file.onchange=async()=>{
+async function importFile(file){
   try{
    const f=file.files[0];if(!f)return
    if(f.size>300000)throw Error()
@@ -301,6 +296,14 @@ function onboard(note=''){
    await connect(records)
   }catch(e){onboard(problem(e))}
  }
+function onboard(note=''){
+ stopScan()
+ const p=panel(pack?'Обновить группы':'Подключите группы','ШКОЛА КОРАНА')
+ add(p,'p','На компьютере откройте «Подключить телефон.html». Нажмите «Показать данные для телефона» и наведите камеру на экран.')
+ if(note)add(p,'p',note,'warn')
+ button(p,'Подключить группы',scan,'primary')
+ const file=add(p,'input');file.type='file';file.hidden=true
+ file.onchange=()=>importFile(file)
  button(p,'Открыть файл',()=>file.click(),'import-file')
  if(pack)button(p,'Назад к группам',showGroups,'import-file')
  add(p,'small','Данные сохранятся только в этом браузере. В следующий раз группы откроются сразу. Используйте личный телефон с блокировкой экрана.')
@@ -317,25 +320,73 @@ $('lock').onclick=()=>{
   await device('clear')
   for(const k of Object.keys(localStorage))if(k.startsWith('feedback-v1:'))localStorage.removeItem(k)
   sheet.close();box.replaceChildren();pack=current=null;$('lock').hidden=true
-  history.replaceState(null,'',location.pathname);onboard()
+  history.replaceState(null,'',location.pathname);directory()
  })
  button(box,'Закрыть',()=>sheet.close())
  sheet.showModal()
 }
-window.onpopstate=()=>{stopScan();sheet.close();pack?showGroups():onboard()}
+window.onpopstate=()=>{if(readFragment(location.hash))return;stopScan();sheet.close();pack?showGroups():directory()}
 window.addEventListener('pagehide',stopScan)
 $('logo').innerHTML=reportEngine.logo
 navigator.serviceWorker?.register('./sw.js').catch(()=>{})
-// The fragment is private and is removed before rendering or navigating.
-async function startDevice(){
- let token=location.hash.slice(1)
- if(token)history.replaceState(null,'',location.pathname)
- const direct=/^[\w-]{43}$/.test(token)
+// Public directory contains group numbers and sizes only. Personal data stays sealed.
+function directory(note=''){
+ stopScan()
+ const p=panel('Выберите группу','ПЕТРА ПЕРВОГО   /   ПН · СР · ПТ')
+ add(p,'p',groupIndex.length+' групп · 122 ученика')
+ add(p,'small','Список на 19 декабря 2026 года')
+ const list=add(page,'div','','group-index')
+ for(const [id,n] of groupIndex){
+  const row=add(list,'div','','group-row')
+  const b=button(row,'',()=>accessHelp(id))
+  add(b,'span','Группа № '+id)
+  add(b,'small',n+' '+(n%100>=11&&n%100<=14?'учеников':n%10===1?'ученик':n%10>=2&&n%10<=4?'ученика':'учеников'))
+  add(b,'span','›','badge')
+ }
+ if(note)add(p,'div',note,'warn')
+ const extra=add(page,'details');add(extra,'summary','Другие способы входа')
+ button(extra,'Подключить группы',scan,'primary')
+ const file=add(extra,'input');file.type='file';file.hidden=true
+ file.onchange=()=>importFile(file)
+ button(extra,'Открыть файл',()=>file.click(),'import-file')
+}
+function accessHelp(id){
+ box.replaceChildren()
+ add(box,'h2','Группа № '+id)
+ add(box,'p','Браузер открыл только часть адреса. Чтобы увидеть учеников, откройте ссылку с экрана компьютера камерой телефона или вставьте полную ссылку ниже.')
+ const field=add(box,'input');field.type='password';field.placeholder='Вставить ссылку';field.autocomplete='off'
+ field.setAttribute('aria-label','Полная ссылка')
+ const note=add(box,'small','')
+ const submit=()=>{
+  const token=readFragment(field.value)
+  field.value=''
+  if(!token){note.textContent='Скопируйте весь адрес вместе с частью после #.';return}
+  sheet.close()
+  startDevice(token,id).catch(()=>directory('Не удалось открыть группу.'))
+ }
+ field.addEventListener('paste',()=>setTimeout(submit,0))
+ button(box,'Открыть группу',submit,'primary')
+ button(box,'Назад',()=>sheet.close())
+ sheet.showModal()
+}
+function readFragment(raw){
+ let value=raw
+ try{value=decodeURIComponent(raw)}catch{}
+ const part=value.split('#').pop().trim().replace(/[\u200B-\u200F\uFEFF\s]/g,'').replace(/^(?:key=|\/)/,'')
+ return /^[\w-]{43}=?$/.test(part)?part.slice(0,43):''
+}
+let bootRun=0
+async function startDevice(token=readFragment(location.hash),id){
+ const run=++bootRun
+ if(sheet.open)sheet.close()
+ stopScan()
  panel('Открываем группы…','ШАРИФА')
  let saved
  try{const entry=await device('read');if(entry)saved=await unpack(entry)}catch{}
  await reportEngine.ready
- if(direct&&(!saved||saved.checked<'2026-12-19T14:50:56.400Z')){
+ if(run!==bootRun)return
+ let stored=true
+ if(token&&(!saved||saved.checked<'2026-12-19T14:50:56.400Z')){
   try{
    const key=await crypto.subtle.importKey('raw',b64(token.replace(/-/g,'+').replace(/_/g,'/')+'='),'AES-GCM',false,['decrypt'])
    token=''
@@ -343,32 +394,31 @@ async function startDevice(){
    if(!res.ok)throw Error()
    const info={key,bytes:new Uint8Array(await res.arrayBuffer())}
    const incoming=await unpack(info)
+   if(run!==bootRun)return
    if(!saved||saved.checked<incoming.checked){
-    let stored=true
     try{await device('save',info)}catch{stored=false}
-    activate(incoming)
-    if(!stored)add(page.querySelector('.panel'),'div','Браузер не сохранил доступ. В следующий раз откройте личную ссылку.','warn')
-    return
+    saved=incoming
    }
   }catch{
-   if(!saved){
-    const p=panel('Не удалось открыть группы','ШАРИФА')
-    add(p,'p','Проверьте интернет и ещё раз откройте полную личную ссылку.')
+   if(!saved&&run===bootRun){
+    if(!navigator.onLine){
+     const p=panel('Первый вход требует интернета','ШАРИФА')
+     button(p,'Повторить',()=>location.reload(),'primary')
+    }else directory('Не удалось загрузить данные учеников. Откройте полную ссылку ещё раз.')
     return
    }
   }
  }
- if(saved)return activate(saved)
- if(location.pathname.endsWith('/open.html')){
-  const p=panel('Нужна личная ссылка','ШАРИФА')
-  add(p,'p','Откройте полную ссылку из сообщения на своём телефоне.')
- }else onboard()
+ if(run!==bootRun)return
+ if(!saved)return directory()
+ // Only clean the URL after a successful durable save. A reload during startup must keep the fragment.
+ if(stored&&location.hash)history.replaceState(null,'',location.pathname)
+ activate(saved)
+ const g=id&&saved.groups.find(g=>g.id===id)
+ if(g)openGroup(g)
+ if(!stored)add(page.querySelector('.panel'),'div','Браузер не сохранил доступ. В следующий раз откройте личную ссылку.','warn')
 }
 window.addEventListener('hashchange',()=>{
- if(/^#[\w-]{43}$/.test(location.hash)){
-  stopScan()
-  if(sheet.open)sheet.close()
-  startDevice().catch(()=>onboard())
- }
+ if(readFragment(location.hash))startDevice().catch(()=>directory())
 })
-startDevice().catch(()=>onboard('Не удалось открыть данные. Повторите вход по личной ссылке.'))
+startDevice().catch(()=>directory('Откройте ссылку в обычном браузере.'))
