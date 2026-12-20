@@ -118,7 +118,14 @@ function directTicketFor(group,s){
 }
 // Keep the order of the class. Insert other reports to the same guardian
 // immediately after the first child, once per report, even across groups.
-function familyPlan(roots,retry=null){
+// 4.4.1 could skip before handing over the image. Include those untouched
+// reports in a group run even when there are other, new reports.
+const chatFailed=(group,s)=>localStorage.getItem(sentKeyFor(group,s)+':why')==='c'
+function autoRoots(group,state){
+ return group.pupils.filter(s=>!sentFor(group,s)&&state.pending!==s.id&&
+  (!state.skip.includes(s.id)||chatFailed(group,s))&&directTicketFor(group,s)&&canSendFor(group,s))
+}
+function familyPlan(roots,retry=null,includeChatFailures=false){
  const families=new Map(),entries=[]
  for(const s of roots){
   const key=familyKey(s)
@@ -128,7 +135,7 @@ function familyPlan(roots,retry=null){
   const q=queueState(group)
   for(const s of group.pupils){
    const family=families.get(familyKey(s))
-   if(!family||sentFor(group,s)||q.pending===s.id||(q.skip.includes(s.id)&&s!==retry)||!directTicketFor(group,s)||!canSendFor(group,s))continue
+   if(!family||sentFor(group,s)||q.pending===s.id||(q.skip.includes(s.id)&&s!==retry&&!(includeChatFailures&&chatFailed(group,s)))||!directTicketFor(group,s)||!canSendFor(group,s))continue
    family.push({group,s})
   }
  }
@@ -146,7 +153,7 @@ const batchKey=()=>queueKey()+':batch'
 function beginBatch(only,verified=true){
  const {pending,remaining}=queuePlan(queueState())
  if(!only&&pending&&!verified)return showQueue()
- const entries=familyPlan(only||remaining,only?.[0]).slice(0,70)
+ const entries=familyPlan(only||(verified?autoRoots(current,queueState()):remaining),only?.[0],verified&&!only).slice(0,70)
  if(!entries.length)return listGroup()
  const ids=entries.map(e=>e.group.id+'-'+e.s.id)
  const key=batchKey()
@@ -157,7 +164,7 @@ function beginBatch(only,verified=true){
  const record={checked:pack.checked,ids,session,originGroupId:current.id,entries:entries.map(e=>({groupId:e.group.id,id:e.s.id}))}
  localStorage.setItem(key,JSON.stringify(record))
  const tickets=entries.map(e=>directTicketFor(e.group,e.s)).join(',')
- const fallback=new URL('./install.html?v=441',location.href)
+ const fallback=new URL('./install.html?v=45',location.href)
  launchBusiness('intent://batch#Intent;scheme=sharifa-report;package=ru.sharifa.feedback;S.session='+session+';S.batch='+tickets+(only?';S.single=yes':'')+(verified?';S.verified=yes':'')+';S.causes=yes;S.browser_fallback_url='+encodeURIComponent(fallback.href)+';end')
 }
 function automatic(s){return localStorage.getItem(sentKey(s)+':auto')===sent(s)&&!!sent(s)}
@@ -239,7 +246,7 @@ window.addEventListener('storage',e=>{
 })
 function autoContinue(){
  const state=queueState(),{remaining,skipped}=queuePlan(state)
- if(!remaining.length&&skipped.length){
+ if(!autoRoots(current,state).length&&skipped.length){
   state.skip=state.skip.filter(id=>!skipped.some(s=>s.id===id))
   saveQueue(state)
  }
@@ -248,7 +255,7 @@ function autoContinue(){
 }
 function queueHome(p){
  const q=queueState(),{pending,remaining,skipped,blocked}=queuePlan(q)
- const plan=familyPlan(remaining),extra=plan.length-remaining.length
+ const roots=autoRoots(current,q),plan=familyPlan(roots,null,true),extra=plan.length-roots.length
  if(plan.length||skipped.length){
   const run=button(p,plan.length?'Отправить по очереди':'Повторить автоматически',()=>{
    if(queueState().seq!==q.seq)return listGroup()
@@ -273,7 +280,7 @@ function queueHome(p){
    nextReport(fresh)
   },'qskip').id='start-queue'
  }
- if(typeof snapshotVersion!=='undefined')link(other,'Установить помощник 4.4.1','./install.html?v=441').className='helperUpdate'
+ if(typeof snapshotVersion!=='undefined')link(other,'Установить помощник 4.5','./install.html?v=45').className='helperUpdate'
 }
 function queueUrl(){
  if(location.hash!=='#queue')history.replaceState(null,'',location.pathname+'#queue')
