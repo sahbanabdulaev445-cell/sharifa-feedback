@@ -157,7 +157,7 @@ function beginBatch(only,verified=true){
  const record={checked:pack.checked,ids,session,originGroupId:current.id,entries:entries.map(e=>({groupId:e.group.id,id:e.s.id}))}
  localStorage.setItem(key,JSON.stringify(record))
  const tickets=entries.map(e=>directTicketFor(e.group,e.s)).join(',')
- const fallback=new URL('./install.html?v=44',location.href)
+ const fallback=new URL('./install.html?v=441',location.href)
  launchBusiness('intent://batch#Intent;scheme=sharifa-report;package=ru.sharifa.feedback;S.session='+session+';S.batch='+tickets+(only?';S.single=yes':'')+(verified?';S.verified=yes':'')+';S.causes=yes;S.browser_fallback_url='+encodeURIComponent(fallback.href)+';end')
 }
 function automatic(s){return localStorage.getItem(sentKey(s)+':auto')===sent(s)&&!!sent(s)}
@@ -273,7 +273,7 @@ function queueHome(p){
    nextReport(fresh)
   },'qskip').id='start-queue'
  }
- if(typeof snapshotVersion!=='undefined')link(other,'Установить помощник 4.4','./install.html?v=44').className='helperUpdate'
+ if(typeof snapshotVersion!=='undefined')link(other,'Установить помощник 4.4.1','./install.html?v=441').className='helperUpdate'
 }
 function queueUrl(){
  if(location.hash!=='#queue')history.replaceState(null,'',location.pathname+'#queue')
