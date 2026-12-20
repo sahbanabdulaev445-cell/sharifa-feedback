@@ -20,8 +20,25 @@
 .lookup::placeholder{font-size:clamp(13px,3.8vw,15px);color:#4b6a66}
 .resultLabel{margin:16px 4px 8px;font-size:14px;color:#245b57;font-weight:600}
 .resetLookup{width:100%;margin-bottom:10px;color:#07695e;background:#e2f1ed}
-#auto-run{margin:12px 0 4px;min-height:52px}
-
-.autoChoice{display:flex;align-items:center;text-align:left;gap:10px;font-size:14px;line-height:1.35;color:#075953;padding:8px 0;cursor:pointer}.autoChoice input[type=checkbox]{width:21px;height:21px;min-height:0;flex:none;accent-color:#006857;margin:0}
+.groupPanel{padding:16px 18px 14px;box-shadow:0 6px 24px #0638310c}
+.groupPanel .eyebrow{letter-spacing:.035em;margin:4px 0;color:#45726f}
+.groupPanel .backGroups{background:none;color:#086556;padding:4px 8px;min-height:40px;margin:-8px 0 2px -8px;font-size:15px}
+.reportPeriod{display:flex;align-items:center;justify-content:space-between;gap:4px;flex-wrap:wrap;font-size:13px;margin:12px 0 8px;color:#52706f;font-variant-numeric:tabular-nums}
+.reportPeriod b{color:#086756}
+.groupPanel .bar{margin:0 0 16px}
+#auto-run{margin:0;padding:12px;min-height:56px;display:flex;align-items:center;justify-content:center;gap:10px;font-weight:650;font-size:16px;background:linear-gradient(112deg,#035e54,#098165);box-shadow:0 4px 12px #05786222}
+#auto-run span{display:inline-grid;place-items:center;min-width:28px;min-height:28px;padding-inline:6px;border-radius:20px;background:#ffffff30;font-size:14px;font-variant-numeric:tabular-nums}
+.queueExtra,.scheduleFilter{margin:0;font-size:13px}
+.queueExtra summary,.scheduleFilter summary{padding:12px 0 6px;color:#54706d}
+.queueExtra{text-align:center}
+.queueInfo{text-align:center;line-height:1.35;margin:9px auto 0}
+.groupPanel .lookup{margin:10px 0 0;min-height:46px;background-color:#f6faf9;border-color:#e1eeea}
+.pupilList{border-radius:18px;background:white;overflow:hidden;border:1px solid #deebe8}
+.pupilList .item{border-radius:0;margin:0;padding:11px 14px;border:none;box-shadow:none}
+.pupilList .item+.item{border-top:1px solid #e6efec}
+.pupilList .item .more{border-radius:50%;background:transparent;color:#4b6a66}
+.pupilList small{font-variant-numeric:tabular-nums}
+.pupilList .item .warn{padding:4px 8px;width:fit-content;font-size:13px}
+@media(max-width:365px){.groupPanel{padding:14px}#auto-run{font-size:15px}.reportPeriod{font-size:12px}}
 
 .import-file{width:100%;margin:10px 0}#lock{width:auto}#page video{margin:12px auto}button[hidden],input[hidden]{display:none}.group-row button{display:flex;align-items:center;width:100%;background:#fff;margin:8px 0;border:1px solid #dce8e7;min-height:60px;text-align:left}.group-row small{margin-left:auto}.group-row .badge{padding-left:12px;color:#0b7563;font-size:21px}
