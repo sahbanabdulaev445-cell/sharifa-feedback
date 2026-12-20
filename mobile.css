@@ -22,4 +22,6 @@
 .resetLookup{width:100%;margin-bottom:10px;color:#07695e;background:#e2f1ed}
 #auto-run{margin:12px 0 4px;min-height:52px}
 
+.autoChoice{display:flex;align-items:center;text-align:left;gap:10px;font-size:14px;line-height:1.35;color:#075953;padding:8px 0;cursor:pointer}.autoChoice input[type=checkbox]{width:21px;height:21px;min-height:0;flex:none;accent-color:#006857;margin:0}
+
 .import-file{width:100%;margin:10px 0}#lock{width:auto}#page video{margin:12px auto}button[hidden],input[hidden]{display:none}.group-row button{display:flex;align-items:center;width:100%;background:#fff;margin:8px 0;border:1px solid #dce8e7;min-height:60px;text-align:left}.group-row small{margin-left:auto}.group-row .badge{padding-left:12px;color:#0b7563;font-size:21px}

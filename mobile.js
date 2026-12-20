@@ -17,14 +17,11 @@ const chatLink=s=>'https://wa.me/'+s.contact+'?text='+encodeURIComponent(message
 const modeKey='sharifa-send-method'
 const android=/Android/i.test(navigator.userAgent)||navigator.userAgentData?.platform==='Android'
 function viaChat(){return !android&&localStorage.getItem(modeKey)==='chat'}
-function directTicket(s){
- if(!android||typeof dispatchFor!=='function'||!s.confirmed||!/^7\d{10}$/.test(s.contact))return ''
- return dispatchFor(current,s)
-}
+function directTicket(s){return directTicketFor(current,s)}
 const handedOff=new Set()
 function launchBusiness(uri){location.href=uri}
 function directChat(s,inQueue=false){
- if(!android||!s.confirmed||!/^7\d{10}$/.test(s.contact))return false
+ if(!android||!/^7\d{10}$/.test(s.contact))return false
  const ticket=directTicket(s)
  const fallback=new URL('./install.html',location.href)
  const uri=ticket
@@ -50,7 +47,11 @@ function copyAndChat(s,reports){
  },()=>{if(current===group)details(s,'Не удалось скопировать PNG. Можно передать его через меню телефона.')}).finally(()=>{started=false})
 }
 function chooseAction(s){
- if(android){directChat(s);return}
+ if(sent(s))return details(s)
+ if(android){
+  if(canQueue(s)&&familyPlan([s]).length)return beginBatch([s])
+  directChat(s);return
+ }
  if(started)return
  if(sent(s)||warning(s))return details(s)
  const reports=prepare(s)
@@ -63,7 +64,8 @@ function count(g){return g.pupils.filter(s=>localStorage.getItem('feedback-v1:'+
 function warning(s){
  if(current.status==='paused')return 'Группа на паузе.'
  if(current.days==='Расписание не задано'&&reportMissing(current,s))return 'Расписание ещё не задано.'
- if(!s.confirmed||!s.contact)return !s.contact?'В дневнике нет подтверждённого номера родителя.':'Нужно проверить состав группы.'
+ if(!s.confirmed)return 'Проверьте зачисление в эту группу.'
+ if(!s.contact)return 'В дневнике нет номера родителя.'
  if(day()!==pack.end&&!directTicket(s))return 'Архив. Доступен только чат.'
  const lessons=s.lessons.filter(t=>t.date>=pack.start)
  if(!lessons.length)return 'Нет проведённых занятий за неделю.'
@@ -73,20 +75,20 @@ function warning(s){
 }
 // Only a deliberate confirmation counts. Android returning to the browser is not a receipt.
 const queuePrefix='feedback-v1:queue:'
-const queueKey=()=>queuePrefix+week+':'+pack.end+':'+current.id
-function queueState(){
+const queueKey=(group=current)=>queuePrefix+week+':'+pack.end+':'+group.id
+function queueState(group=current){
  try{
-  const q=JSON.parse(localStorage.getItem(queueKey()))
+  const q=JSON.parse(localStorage.getItem(queueKey(group)))
   if(q?.checked===pack.checked&&Array.isArray(q.skip)&&Number.isSafeInteger(q.seq))return q
  }catch{}
  return {checked:pack.checked,skip:[],pending:null,seq:0}
 }
-function saveQueue(q){
+function saveQueue(q,group=current){
  q.seq++
- localStorage.setItem(queueKey(),JSON.stringify(q))
+ localStorage.setItem(queueKey(group),JSON.stringify(q))
 }
 function businessNumber(s){
- if(!s.confirmed||!/^7\d{10}$/.test(s.contact))return
+ if(!/^7\d{10}$/.test(s.contact))return
  const url='https://wa.me/'+s.contact
  launchBusiness('intent://send?phone='+s.contact+'#Intent;scheme=whatsapp;package=com.whatsapp.w4b;S.browser_fallback_url='+encodeURIComponent(url)+';end')
 }
@@ -99,56 +101,104 @@ function queuePlan(q){
  const skipped=ready.filter(s=>q.skip.includes(s.id))
  return {pending,remaining,skipped,blocked:todo.filter(s=>!canQueue(s))}
 }
-// Android round trip. Only an opaque local run id and the ordered result codes return to the site.
+const familyKey=s=>/^7\d{10}$/.test(s.contact)?s.contact:''
+const sentKeyFor=(group,s)=>'feedback-v1:'+week+':'+group.id+':'+s.id
+const sentFor=(group,s)=>localStorage.getItem(sentKeyFor(group,s))
+function canSendFor(group,s){
+ return !!s.confirmed&&!!familyKey(s)&&!reportMissing(group,s)&&(pack.end===day()||!!directTicketFor(group,s))&&
+  !s.lessons.some(l=>l.date>=pack.start&&l.date<=pack.end&&l.conflict)
+}
+function directTicketFor(group,s){
+ if(!android||typeof dispatchFor!=='function'||!s.confirmed||!familyKey(s))return ''
+ return dispatchFor(group,s)
+}
+// Keep the order of the class. Insert other reports to the same guardian
+// immediately after the first child, once per report, even across groups.
+function familyPlan(roots){
+ const families=new Map(),entries=[]
+ for(const s of roots){
+  const key=familyKey(s)
+  if(key&&!families.has(key))families.set(key,[])
+ }
+ for(const group of [current,...pack.groups.filter(g=>g!==current)]){
+  const q=queueState(group)
+  for(const s of group.pupils){
+   const family=families.get(familyKey(s))
+   if(!family||sentFor(group,s)||q.pending===s.id||q.skip.includes(s.id)||!directTicketFor(group,s)||!canSendFor(group,s))continue
+   family.push({group,s})
+  }
+ }
+ for(const s of roots){
+  const key=familyKey(s),family=families.get(key)
+  if(!family)continue
+  families.delete(key)
+  const i=family.findIndex(x=>x.group===current&&x.s===s)
+  if(i<0)continue
+  entries.push(...family.splice(i,1),...family)
+ }
+ return entries
+}
 const batchKey=()=>queueKey()+':batch'
-function beginBatch(){
+function beginBatch(only,verified=false){
  const {pending,remaining}=queuePlan(queueState())
- if(pending||!remaining.length)return listGroup()
- const ids=remaining.map(s=>s.id)
+ if(!only&&pending)return showQueue()
+ const entries=familyPlan(only||remaining).slice(0,70)
+ if(!entries.length)return listGroup()
+ const ids=entries.map(e=>e.group.id+'-'+e.s.id)
  const key=batchKey()
- const old=JSON.parse(localStorage.getItem(key)||'null')
+ let old
+ try{old=JSON.parse(localStorage.getItem(key))}catch{}
  const same=old?.checked===pack.checked&&JSON.stringify(old.ids)===JSON.stringify(ids)
  const session=same?old.session:Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('')
- const record={checked:pack.checked,ids,session}
+ const record={checked:pack.checked,ids,session,originGroupId:current.id,entries:entries.map(e=>({groupId:e.group.id,id:e.s.id}))}
  localStorage.setItem(key,JSON.stringify(record))
- const tickets=remaining.map(directTicket).join(',')
- const fallback=new URL('./install.html?v=3',location.href)
- launchBusiness('intent://batch#Intent;scheme=sharifa-report;package=ru.sharifa.feedback;S.session='+session+';S.batch='+tickets+';S.browser_fallback_url='+encodeURIComponent(fallback.href)+';end')
+ const tickets=entries.map(e=>directTicketFor(e.group,e.s)).join(',')
+ const fallback=new URL('./install.html?v=4',location.href)
+ launchBusiness('intent://batch#Intent;scheme=sharifa-report;package=ru.sharifa.feedback;S.session='+session+';S.batch='+tickets+(only?';S.single=yes':'')+(verified?';S.verified=yes':'')+';S.browser_fallback_url='+encodeURIComponent(fallback.href)+';end')
 }
 function automatic(s){return localStorage.getItem(sentKey(s)+':auto')===sent(s)&&!!sent(s)}
 function applyBatch(hash){
  const m=/^#batch-([a-f0-9]{32})-([ams]{1,70})$/.exec(hash)
  if(!m||!pack)return false
  history.replaceState(null,'',location.pathname)
- for(const group of pack.groups){
-  const key=queuePrefix+week+':'+pack.end+':'+group.id+':batch'
-  const run=JSON.parse(localStorage.getItem(key)||'null')
-  if(run?.session!==m[1]||run.checked!==pack.checked||m[2].length>run.ids.length)continue
-  const pupils=run.ids.map(id=>group.pupils.find(s=>s.id===id))
-  if(pupils.some(s=>!s))continue
-  current=group;filter='all'
-  const q=queueState(),time=new Date().toISOString()
+ const keys=Object.keys(localStorage).filter(key=>key.startsWith(queuePrefix+week+':'+pack.end+':')&&key.endsWith(':batch'))
+ for(const key of keys){
+  let run
+  try{run=JSON.parse(localStorage.getItem(key))}catch{continue}
+  if(run?.session!==m[1]||run.checked!==pack.checked||!Array.isArray(run.ids))continue
+  const entries=Array.isArray(run.entries)?run.entries:run.ids.map(id=>({groupId:key.split(':').at(-2),id}))
+  if(m[2].length>entries.length)continue
+  const targets=entries.map(e=>{
+   const group=pack.groups.find(g=>String(g.id)===String(e.groupId))
+   return {group,s:group?.pupils.find(s=>String(s.id)===String(e.id))}
+  })
+  if(targets.some(t=>!t.group||!t.s))continue
+  const time=new Date().toISOString()
   let detected=0,skips=0
   Array.from(m[2]).forEach((code,i)=>{
-   const s=pupils[i]
-   if(sent(s))return
+   const {group,s}=targets[i]
+   const keyFor=sentKeyFor(group,s)
+   if(sentFor(group,s))return
+   const q=queueState(group)
    if(code==='s'){
+    if(q.pending===s.id)q.pending=null
     if(!q.skip.includes(s.id))q.skip.push(s.id)
+    saveQueue(q,group)
     skips++;return
    }
    if(code==='a'){
-    localStorage.setItem(sentKey(s)+':auto',time);detected++
+    localStorage.setItem(keyFor+':auto',time);detected++
    }
-   localStorage.setItem(sentKey(s),time)
-   handedOff.delete(sentKey(s))
+   localStorage.setItem(keyFor,time)
+   handedOff.delete(keyFor)
    q.skip=q.skip.filter(id=>id!==s.id)
    if(q.pending===s.id)q.pending=null
+   saveQueue(q,group)
   })
-  saveQueue(q)
   localStorage.removeItem(key)
-  openGroup(group)
+  openGroup(pack.groups.find(g=>String(g.id)===String(run.originGroupId))||targets[0].group)
   const p=page.querySelector('.panel')
-  add(p,'small','Распознано нажатий «Отправить» · '+detected+'  /  Пропущено · '+skips+'. Доставка не проверялась.','queueInfo')
+  add(p,'small','Распознано нажатий «Отправить» · '+detected+'  /  Пропущено · '+skips+'. Семейные отчёты отмечены во всех группах. Доставка не проверялась.','queueInfo')
   return true
  }
  showGroups()
@@ -157,18 +207,22 @@ function applyBatch(hash){
 }
 window.addEventListener('storage',e=>{
  if(!pack||!e.key?.endsWith(':batch')||e.newValue!==null||sheet.open)return
- if(current&&e.key===batchKey())listGroup()
+ if(current&&location.hash==='#group')listGroup()
  else if(!current&&page.querySelector('input[type=search]'))showGroups()
 })
 function queueHome(p){
  const q=queueState(),{pending,remaining,skipped,blocked}=queuePlan(q)
  const size=remaining.length+(pending?1:0)
  if(size&&!pending){
-  button(p,'Автопереход · '+size,beginBatch,'primary').id='auto-run'
-  add(p,'small','Android · Помощник 3.0. Отмечает нажатие «Отправить». Номер проверяете вы.','queueInfo')
+  const plan=familyPlan(remaining),extra=plan.length-size
+  const enabled=el('input');enabled.type='checkbox';enabled.checked=localStorage.getItem('verifiedSend4')==='yes'
+  enabled.onchange=()=>localStorage.setItem('verifiedSend4',enabled.checked?'yes':'no')
+  button(p,'Автопереход · '+Math.min(70,plan.length),()=>beginBatch(null,enabled.checked),'primary').id='auto-run'
+  const opt=add(p,'label','','autoChoice');opt.append(enabled,'Отправлять автоматически при совпадении номера и подписи')
+  add(p,'small','В группе · '+size+(extra?'   /   Из других групп · '+extra:'')+(plan.length>70?'   /   До 70 за запуск':'')+'. Один номер — отчёты подряд.','queueInfo')
  }
  if(size||skipped.length){
-  const incomplete=remaining.filter(s=>warning(s)).length
+  const incomplete=familyPlan(remaining).filter(({s})=>s.lessons.some(l=>l.date>=pack.start&&l.date<=pack.end&&l.a==null)).length
   if(incomplete)add(p,'small','Не везде указана явка. Проверьте отчёты перед отправкой · '+incomplete+' шт.','warn')
   const btn=button(p,pending?'Продолжить очередь':size?'По очереди вручную · '+size:'Вернуться к пропущенным · '+skipped.length,()=>{
    const fresh=queueState()
@@ -321,7 +375,7 @@ function showGroups(){
    const b=button(item,s.full,()=>{pick();chooseAction(s)},'foundPupil')
    add(b,'small','Группа № '+g.id+' · '+scheduleText(g)+' · '+g.teacher)
    add(b,'small',done?'✓ Отмечено':reportMissing(g,s)?'Нет отчёта за неделю':!s.contact?'Телефон не указан':android?'Открыть в WhatsApp Business':'Открыть отчёт')
-   b.disabled=android&&(reportMissing(g,s)||!s.confirmed||!/^7\d{10}$/.test(s.contact))
+   b.disabled=android&&(!s.confirmed||reportMissing(g,s)||!/^7\d{10}$/.test(s.contact))
    button(item,'⋯',()=>{pick();details(s)},'more').setAttribute('aria-label','Просмотр · '+s.full+' · '+g.id)
   }
   let first=true
@@ -362,12 +416,12 @@ function listGroup(){
  if(android){
   const hasImages=g.pupils.some(s=>directTicket(s))
   if(hasImages)queueHome(add(p,'div','','queueActions'))
-  if(hasImages&&g.days==='Вт, Чт, Сб'&&typeof snapshotVersion!=='undefined'){
-   const upgrade=link(p,'Для новых групп · Скачать помощник 3.0','./Sharifa-3.apk')
+  if(hasImages&&typeof snapshotVersion!=='undefined'){
+   const upgrade=link(p,'Помощник 4.0 · Установка и разрешения','./install.html?v=4')
    upgrade.className='helperUpdate'
   }
   if(g.pupils.every(s=>reportMissing(g,s)))add(p,'small','За эту неделю нет проведённых занятий. Отправка отчётов недоступна.')
-  else add(p,'small',hasImages?'Имя → WhatsApp Business с отчётом · ⋯ Подробности':'Имя → чат WhatsApp Business без фото · ⋯ Подробности')
+  else add(p,'small',hasImages?'Имя → WhatsApp Business с отчётом · дети одной семьи отправляются подряд · ⋯ Подробности':'Имя → чат WhatsApp Business без фото · ⋯ Подробности')
   if(pack.end!==day())add(p,'small','Архив за '+short(pack.start)+' – '+short(pack.end)+'. Сверьте дату отчёта.')
  }else{
   add(p,'small',viaChat()?'Нажмите на имя и вставьте скопированную картинку в чат.':'Нажмите на имя, чтобы передать готовое изображение с текстом.')
@@ -396,7 +450,7 @@ function listGroup(){
   if(filter==='todo'&&done||filter==='done'&&!done)continue
   const item=add(list,'div','','item'+(done?' sent':''))
   const b=button(item,s.full,()=>chooseAction(s),'pupil')
-  b.disabled=android&&(reportMissing(g,s)||!s.confirmed||!/^7\d{10}$/.test(s.contact))
+  b.disabled=android&&(!s.confirmed||reportMissing(g,s)||!/^7\d{10}$/.test(s.contact))
   add(b,'small',done?(automatic(s)?'✓ Нажато «Отправить»':'✓ Отмечено · '+stamp(done)):s.contact?'Родитель · +'+s.contact:'Телефон не указан')
   const marks=add(b,'span','','marks')
   for(const l of s.lessons.filter(l=>l.date>=pack.start)){
@@ -441,7 +495,7 @@ function confirmSent(s){
  localStorage.setItem(sentKey(s),new Date().toISOString())
  sheet.close();listGroup()
 }
-function canSend(s){return s.confirmed&&s.contact&&(pack.end===day()||!!directTicket(s))&&s.lessons.some(l=>l.date>=pack.start)&&!s.lessons.some(l=>l.date>=pack.start&&l.conflict)}
+function canSend(s){return canSendFor(current,s)}
 function confirmation(s){
  openSheet(s)
  add(box,'p','Удалось отправить отчёт этому родителю в WhatsApp?')
@@ -461,7 +515,7 @@ function share(s,prepared){
 }
 function details(s,reason){
  openSheet(s)
- if(android&&s.confirmed&&s.contact)button(box,'Чат по номеру · +'+s.contact,()=>businessNumber(s),'byNumber')
+ if(android&&s.contact&&s.confirmed)button(box,'Чат по номеру · +'+s.contact,()=>businessNumber(s),'byNumber')
  const note=warning(s)
  if(note)add(box,'div',note,'warn')
  if(reason)add(box,'p',reason)
