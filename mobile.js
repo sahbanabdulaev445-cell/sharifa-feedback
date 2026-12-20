@@ -52,7 +52,7 @@ function chooseAction(s){
  if(android){
   if(canQueue(s)){
    if(queueState().pending===s.id)return showQueue()
-   return beginBatch([s],false)
+   return beginBatch([s],true)
   }
   directChat(s);return
  }
@@ -143,9 +143,9 @@ function familyPlan(roots,retry=null){
  return entries
 }
 const batchKey=()=>queueKey()+':batch'
-function beginBatch(only,verified=false){
+function beginBatch(only,verified=true){
  const {pending,remaining}=queuePlan(queueState())
- if(!only&&pending)return showQueue()
+ if(!only&&pending&&!verified)return showQueue()
  const entries=familyPlan(only||remaining,only?.[0]).slice(0,70)
  if(!entries.length)return listGroup()
  const ids=entries.map(e=>e.group.id+'-'+e.s.id)
@@ -157,7 +157,7 @@ function beginBatch(only,verified=false){
  const record={checked:pack.checked,ids,session,originGroupId:current.id,entries:entries.map(e=>({groupId:e.group.id,id:e.s.id}))}
  localStorage.setItem(key,JSON.stringify(record))
  const tickets=entries.map(e=>directTicketFor(e.group,e.s)).join(',')
- const fallback=new URL('./install.html?v=42',location.href)
+ const fallback=new URL('./install.html?v=43',location.href)
  launchBusiness('intent://batch#Intent;scheme=sharifa-report;package=ru.sharifa.feedback;S.session='+session+';S.batch='+tickets+(only?';S.single=yes':'')+(verified?';S.verified=yes':'')+';S.browser_fallback_url='+encodeURIComponent(fallback.href)+';end')
 }
 function automatic(s){return localStorage.getItem(sentKey(s)+':auto')===sent(s)&&!!sent(s)}
@@ -222,21 +222,30 @@ window.addEventListener('storage',e=>{
  if(current&&location.hash==='#group')listGroup()
  else if(!current&&page.querySelector('input[type=search]'))showGroups()
 })
+function autoContinue(){
+ const state=queueState(),{remaining,skipped}=queuePlan(state)
+ if(!remaining.length&&skipped.length){
+  state.skip=state.skip.filter(id=>!skipped.some(s=>s.id===id))
+  saveQueue(state)
+ }
+ if(location.hash==='#queue')closeQueue()
+ beginBatch(null,true)
+}
 function queueHome(p){
  const q=queueState(),{pending,remaining,skipped,blocked}=queuePlan(q)
  const plan=familyPlan(remaining),extra=plan.length-remaining.length
- if(plan.length){
-  const run=button(p,'Отправить по очереди',()=>{
+ if(plan.length||skipped.length){
+  const run=button(p,plan.length?'Отправить по очереди':'Повторить автоматически',()=>{
    if(queueState().seq!==q.seq)return listGroup()
-   beginBatch(pending?remaining:null,true)
+   autoContinue()
   },'primary')
   run.id='auto-run'
-  add(run,'span',String(Math.min(70,plan.length)))
+  add(run,'span',String(Math.min(70,plan.length||skipped.length)))
   if(extra)add(p,'small','Включены дети из других групп · '+extra,'queueInfo')
   const incomplete=plan.filter(({s})=>s.lessons.some(l=>l.date>=pack.start&&l.date<=pack.end&&l.a==null)).length
   if(incomplete)add(p,'small','Неполная явка в журнале · '+incomplete,'queueInfo')
  }
- if(pending)button(p,'Проверить прошлую отправку',showQueue,'qskip')
+ if(pending)add(p,'small','Прошлая отправка без подтверждения · 1','queueInfo')
  if(blocked.length)add(p,'small','Нет отчёта или номера · '+blocked.length,'queueInfo')
  const other=add(p,'details','','queueExtra')
  add(other,'summary','Другие способы')
@@ -249,7 +258,7 @@ function queueHome(p){
    nextReport(fresh)
   },'qskip').id='start-queue'
  }
- if(typeof snapshotVersion!=='undefined')link(other,'Установить помощник 4.2','./install.html?v=42').className='helperUpdate'
+ if(typeof snapshotVersion!=='undefined')link(other,'Установить помощник 4.3','./install.html?v=43').className='helperUpdate'
 }
 function queueUrl(){
  if(location.hash!=='#queue')history.replaceState(null,'',location.pathname+'#queue')
@@ -287,6 +296,7 @@ function showQueue(){
  add(top,'p','Отмечено '+done+' из '+current.pupils.length+' · Пропущено '+skipped.length)
  add(add(top,'div','','bar'),'i').style.width=100*done/current.pupils.length+'%'
  const same=()=>current&&location.hash==='#queue'&&q.seq===queueState().seq
+ if(s&&remaining.length)button(top,'Продолжить автоматически · '+remaining.length,()=>same()?autoContinue():showQueue(),'primary').id='auto-resume'
  if(s){
   const card=add(page,'section','','panel queueCard')
   add(card,'small','Текущий отчёт')
@@ -320,12 +330,12 @@ function showQueue(){
   button(tools,'Чат по номеру',()=>same()?businessNumber(s):showQueue(),'byNumber')
   button(tools,'Повторить с фото',()=>same()?directChat(s,true):showQueue(),'again')
  }else{
-  if(remaining.length)button(top,'Продолжить · '+remaining.length,()=>same()?nextReport(q):showQueue(),'primary')
+  if(remaining.length)button(top,'Продолжить автоматически · '+remaining.length,()=>same()?autoContinue():showQueue(),'primary')
   if(skipped.length){
    add(top,'p','Пропущены · '+skipped.map(v=>v.full).join(', '))
    button(top,'Пройти пропущенных ещё раз',()=>{
     if(!same())return showQueue()
-    q.skip=[];nextReport(q)
+    q.skip=[];saveQueue(q);autoContinue()
    },'primary')
   }
   if(blocked.length)add(top,'div','Остались без отчёта · '+blocked.map(v=>v.full+' — '+(warning(v)||'нет готового изображения')).join(', '),'warn')
@@ -545,7 +555,7 @@ function details(s,reason){
   button(actions,'Отменить мою отметку',()=>{localStorage.removeItem(sentKey(s));localStorage.removeItem(sentKey(s)+':auto');sheet.close();listGroup()})
  }
  if(directTicket(s)&&!done){
-  button(box,'Открыть в WhatsApp Business',()=>{sheet.close();chooseAction(s)},'primary')
+  button(box,'Отправить автоматически',()=>{sheet.close();chooseAction(s)},'primary')
   if(reports.length===1&&navigator.clipboard?.write&&window.ClipboardItem){
    button(actions,'Скопировать фото и открыть чат по номеру',()=>{sheet.close();copyAndChat(s,reports)},'byNumber')
    add(actions,'small','Вставьте фото в чат после проверки номера.')
