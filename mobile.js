@@ -157,13 +157,23 @@ function beginBatch(only,verified=true){
  const record={checked:pack.checked,ids,session,originGroupId:current.id,entries:entries.map(e=>({groupId:e.group.id,id:e.s.id}))}
  localStorage.setItem(key,JSON.stringify(record))
  const tickets=entries.map(e=>directTicketFor(e.group,e.s)).join(',')
- const fallback=new URL('./install.html?v=43',location.href)
- launchBusiness('intent://batch#Intent;scheme=sharifa-report;package=ru.sharifa.feedback;S.session='+session+';S.batch='+tickets+(only?';S.single=yes':'')+(verified?';S.verified=yes':'')+';S.browser_fallback_url='+encodeURIComponent(fallback.href)+';end')
+ const fallback=new URL('./install.html?v=44',location.href)
+ launchBusiness('intent://batch#Intent;scheme=sharifa-report;package=ru.sharifa.feedback;S.session='+session+';S.batch='+tickets+(only?';S.single=yes':'')+(verified?';S.verified=yes':'')+';S.causes=yes;S.browser_fallback_url='+encodeURIComponent(fallback.href)+';end')
 }
 function automatic(s){return localStorage.getItem(sentKey(s)+':auto')===sent(s)&&!!sent(s)}
+const skipReason=code=>({
+ l:'Уже была попытка отправки. Сверьте чат',
+ i:'Не удалось подготовить фото',w:'Не удалось открыть WhatsApp Business',
+ c:'Не удалось распознать чат',p:'WhatsApp не открыл предпросмотр фото',
+ r:'В списке нет подтверждённого номера',g:'Не удалось начать переписку',
+ d:'В чате есть черновик',n:'На экране фото не виден полный номер',
+ z:'Получатель не совпадает с номером отчёта',t:'Не удалось проверить подпись фото',
+ b:'Не найдена кнопка отправки фото',f:'Android отклонил нажатие',
+ u:'Результат нажатия неизвестен. Сверьте чат',v:'Не удалось прочитать экран фото'
+}[code]||'Нет подтверждения отправки')
 function applyBatch(hash){
- const m=/^#batch-([a-f0-9]{32})-([ams]{1,70})$/.exec(hash)
- if(!m||!pack)return false
+ const m=/^#batch-([a-f0-9]{32})-([ams]{1,70})(?:-([a-z]{1,70}))?$/.exec(hash)
+ if(!m||!pack||(m[3]&&m[3].length!==m[2].length))return false
  history.replaceState(null,'',location.pathname)
  const keys=Object.keys(localStorage).filter(key=>key.startsWith(queuePrefix+week+':'+pack.end+':')&&key.endsWith(':batch'))
  for(const key of keys){
@@ -189,11 +199,14 @@ function applyBatch(hash){
     if(q.pending===s.id)q.pending=null
     if(!q.skip.includes(s.id))q.skip.push(s.id)
     saveQueue(q,group)
-    skippedReports.push({group,s});skips++;return
+    const why=m[3]?.[i]||'x'
+    localStorage.setItem(keyFor+':why',why)
+    skippedReports.push({group,s,why});skips++;return
    }
    if(code==='a'){
     localStorage.setItem(keyFor+':auto',time);detected++
    }
+   localStorage.removeItem(keyFor+':why')
    localStorage.setItem(keyFor,time)
    handedOff.delete(keyFor)
    q.skip=q.skip.filter(id=>id!==s.id)
@@ -206,9 +219,11 @@ function applyBatch(hash){
   if(detected)add(p,'small','Нажато «Отправить» · '+detected+'  /  Доставка не проверялась','queueInfo')
   if(skips){
    const missed=add(p,'details','','warn')
-   add(missed,'summary','Проверить получателей · '+skips)
-   for(const {group,s} of skippedReports){
-    button(missed,s.full+' · № '+group.id,()=>{openGroup(group);details(s)},'byNumber')
+   const common=skippedReports.every(e=>e.why===skippedReports[0].why)
+   add(missed,'summary',(common?skipReason(skippedReports[0].why):'Без подтверждения')+' · '+skips)
+   for(const {group,s,why} of skippedReports){
+    const row=button(missed,s.full+' · № '+group.id,()=>{openGroup(group);details(s)},'byNumber')
+    if(!common)add(row,'small',skipReason(why))
    }
   }
   return true
@@ -258,7 +273,7 @@ function queueHome(p){
    nextReport(fresh)
   },'qskip').id='start-queue'
  }
- if(typeof snapshotVersion!=='undefined')link(other,'Установить помощник 4.3','./install.html?v=43').className='helperUpdate'
+ if(typeof snapshotVersion!=='undefined')link(other,'Установить помощник 4.4','./install.html?v=44').className='helperUpdate'
 }
 function queueUrl(){
  if(location.hash!=='#queue')history.replaceState(null,'',location.pathname+'#queue')
@@ -482,7 +497,7 @@ function listGroup(){
   }
   if(problem&&!done)add(b,'small',problem.replace(' Проверьте отчёт.',''))
   if(!done&&android&&queueState().skip.includes(s.id)){
-   add(b,'small','Проверить получателя','warn')
+   add(b,'small',skipReason(localStorage.getItem(sentKey(s)+':why')),'warn')
   }
   if(!done&&handedOff.has(sentKey(s))){
    button(item,'Чат по номеру',()=>businessNumber(s),'byNumber').style.cssText='order:3;flex:1 0 100%'
@@ -519,6 +534,7 @@ function confirmSent(s){
   if(q.pending===s.id)q.pending=null
   q.skip=q.skip.filter(id=>id!==s.id);saveQueue(q)
  }
+ localStorage.removeItem(sentKey(s)+':why')
  localStorage.setItem(sentKey(s),new Date().toISOString())
  sheet.close();listGroup()
 }
