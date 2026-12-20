@@ -43,13 +43,17 @@ function copyAndChat(s,reports){
  navigator.clipboard.write([item]).then(()=>{
   if(current!==group||sent(s)||!canSend(s))return
   confirmation(s)
-  location.href=chatLink(s)
+  if(android)businessNumber(s)
+  else location.href=chatLink(s)
  },()=>{if(current===group)details(s,'Не удалось скопировать PNG. Можно передать его через меню телефона.')}).finally(()=>{started=false})
 }
 function chooseAction(s){
  if(sent(s))return details(s)
  if(android){
-  if(canQueue(s)&&familyPlan([s]).length)return beginBatch([s])
+  if(canQueue(s)){
+   if(queueState().pending===s.id)return showQueue()
+   return beginBatch([s],localStorage.getItem('verifiedSend4')==='yes')
+  }
   directChat(s);return
  }
  if(started)return
@@ -114,7 +118,7 @@ function directTicketFor(group,s){
 }
 // Keep the order of the class. Insert other reports to the same guardian
 // immediately after the first child, once per report, even across groups.
-function familyPlan(roots){
+function familyPlan(roots,retry=null){
  const families=new Map(),entries=[]
  for(const s of roots){
   const key=familyKey(s)
@@ -124,7 +128,7 @@ function familyPlan(roots){
   const q=queueState(group)
   for(const s of group.pupils){
    const family=families.get(familyKey(s))
-   if(!family||sentFor(group,s)||q.pending===s.id||q.skip.includes(s.id)||!directTicketFor(group,s)||!canSendFor(group,s))continue
+   if(!family||sentFor(group,s)||q.pending===s.id||(q.skip.includes(s.id)&&s!==retry)||!directTicketFor(group,s)||!canSendFor(group,s))continue
    family.push({group,s})
   }
  }
@@ -142,7 +146,7 @@ const batchKey=()=>queueKey()+':batch'
 function beginBatch(only,verified=false){
  const {pending,remaining}=queuePlan(queueState())
  if(!only&&pending)return showQueue()
- const entries=familyPlan(only||remaining).slice(0,70)
+ const entries=familyPlan(only||remaining,only?.[0]).slice(0,70)
  if(!entries.length)return listGroup()
  const ids=entries.map(e=>e.group.id+'-'+e.s.id)
  const key=batchKey()
@@ -153,7 +157,7 @@ function beginBatch(only,verified=false){
  const record={checked:pack.checked,ids,session,originGroupId:current.id,entries:entries.map(e=>({groupId:e.group.id,id:e.s.id}))}
  localStorage.setItem(key,JSON.stringify(record))
  const tickets=entries.map(e=>directTicketFor(e.group,e.s)).join(',')
- const fallback=new URL('./install.html?v=4',location.href)
+ const fallback=new URL('./install.html?v=41',location.href)
  launchBusiness('intent://batch#Intent;scheme=sharifa-report;package=ru.sharifa.feedback;S.session='+session+';S.batch='+tickets+(only?';S.single=yes':'')+(verified?';S.verified=yes':'')+';S.browser_fallback_url='+encodeURIComponent(fallback.href)+';end')
 }
 function automatic(s){return localStorage.getItem(sentKey(s)+':auto')===sent(s)&&!!sent(s)}
@@ -174,6 +178,7 @@ function applyBatch(hash){
   })
   if(targets.some(t=>!t.group||!t.s))continue
   const time=new Date().toISOString()
+  const skippedReports=[]
   let detected=0,skips=0
   Array.from(m[2]).forEach((code,i)=>{
    const {group,s}=targets[i]
@@ -184,7 +189,7 @@ function applyBatch(hash){
     if(q.pending===s.id)q.pending=null
     if(!q.skip.includes(s.id))q.skip.push(s.id)
     saveQueue(q,group)
-    skips++;return
+    skippedReports.push({group,s});skips++;return
    }
    if(code==='a'){
     localStorage.setItem(keyFor+':auto',time);detected++
@@ -198,7 +203,14 @@ function applyBatch(hash){
   localStorage.removeItem(key)
   openGroup(pack.groups.find(g=>String(g.id)===String(run.originGroupId))||targets[0].group)
   const p=page.querySelector('.panel')
-  add(p,'small','Распознано нажатий «Отправить» · '+detected+'  /  Пропущено · '+skips+'. Семейные отчёты отмечены во всех группах. Доставка не проверялась.','queueInfo')
+  add(p,'small','Распознано нажатий «Отправить» · '+detected+'  /  Пропущено · '+skips+'. Доставка не проверялась.','queueInfo')
+  if(skips){
+   const missed=add(p,'div','','warn')
+   add(missed,'b','Без отметки · проверьте получателя')
+   for(const {group,s} of skippedReports){
+    button(missed,s.full+' · № '+group.id,()=>{openGroup(group);details(s)},'byNumber')
+   }
+  }
   return true
  }
  showGroups()
@@ -417,7 +429,7 @@ function listGroup(){
   const hasImages=g.pupils.some(s=>directTicket(s))
   if(hasImages)queueHome(add(p,'div','','queueActions'))
   if(hasImages&&typeof snapshotVersion!=='undefined'){
-   const upgrade=link(p,'Помощник 4.0 · Установка и разрешения','./install.html?v=4')
+   const upgrade=link(p,'Помощник 4.1 · Установка и разрешения','./install.html?v=41')
    upgrade.className='helperUpdate'
   }
   if(g.pupils.every(s=>reportMissing(g,s)))add(p,'small','За эту неделю нет проведённых занятий. Отправка отчётов недоступна.')
@@ -457,6 +469,9 @@ function listGroup(){
    add(marks,'span',short(l.date)+'  '+(l.a===0?'Н':l.a==null?'?':l.gradeLabel||l.v||'✓'),l.a===0?'miss':l.a==null?'unknown':'')
   }
   if(problem&&!done)add(b,'small',problem.replace(' Проверьте отчёт.',''))
+  if(!done&&android&&queueState().skip.includes(s.id)){
+   add(b,'small','Без отметки · нажмите для повтора, ⋯ для чата по номеру','warn')
+  }
   if(!done&&handedOff.has(sentKey(s))){
    button(item,'Чат по номеру',()=>businessNumber(s),'byNumber').style.cssText='order:3;flex:1 0 100%'
    item.style.flexWrap='wrap'
@@ -525,7 +540,13 @@ function details(s,reason){
   add(box,'p',automatic(s)?'✓ Распознано нажатие «Отправить». Доставка не подтверждена.':'✓ Подтверждено '+stamp(done)+' МСК')
   button(box,'Отменить мою отметку',()=>{localStorage.removeItem(sentKey(s));localStorage.removeItem(sentKey(s)+':auto');sheet.close();listGroup()})
  }
- if(directTicket(s))button(box,'Открыть в WhatsApp Business',()=>directChat(s),'primary')
+ if(directTicket(s)&&!done){
+  button(box,'Открыть в WhatsApp Business',()=>{sheet.close();chooseAction(s)},'primary')
+  if(reports.length===1&&navigator.clipboard?.write&&window.ClipboardItem){
+   button(box,'Скопировать фото и открыть чат по номеру',()=>{sheet.close();copyAndChat(s,reports)},'byNumber')
+   add(box,'small','Если WhatsApp предлагает выбрать контакт, используйте эту кнопку. Сверьте номер и вставьте фото из буфера клавиатуры. Если вставка недоступна, скачайте PNG и прикрепите его в чате.')
+  }
+ }
  if(!done&&canSend(s)&&navigator.canShare?.({files:reports.map(r=>r.file)}))button(box,'Поделиться отчётом',()=>share(s,reports),'primary')
  add(box,'p',message(s),'message')
  for(const [i,r] of reports.entries()){
