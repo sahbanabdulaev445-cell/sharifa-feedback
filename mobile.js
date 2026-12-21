@@ -21,7 +21,7 @@ function directTicket(s){return directTicketFor(current,s)}
 const handedOff=new Set()
 function launchBusiness(uri){location.href=uri}
 function directChat(s,inQueue=false){
- if(!android||!/^7\d{10}$/.test(s.contact))return false
+ if(sent(s)||!android||!/^7\d{10}$/.test(s.contact))return false
  const ticket=directTicket(s)
  const fallback=new URL('./install.html',location.href)
  const uri=ticket
@@ -36,6 +36,7 @@ function directChat(s,inQueue=false){
  return true
 }
 function copyAndChat(s,reports){
+ if(sent(s))return
  if(reports.length!==1||!navigator.clipboard?.write||!window.ClipboardItem)return share(s,reports)
  started=true
  const group=current
@@ -62,9 +63,38 @@ function chooseAction(s){
  if(viaChat()||!navigator.canShare?.({files:reports.map(r=>r.file)}))return copyAndChat(s,reports)
  return share(s,reports)
 }
-const sentKey=s=>'feedback-v1:'+week+':'+current.id+':'+s.id
-function sent(s){return localStorage.getItem(sentKey(s))}
-function count(g){return g.pupils.filter(s=>localStorage.getItem('feedback-v1:'+week+':'+g.id+':'+s.id)).length}
+// A pupil has one weekly mark, even after a transfer or a family run.
+// Keep reading group-scoped marks written before 4.6, including archived groups.
+const markPrefix=()=>'feedback-v1:'+week+':'
+const groupKey=(g,s)=>markPrefix()+g.id+':'+s.id
+const sentKey=s=>markPrefix()+'student:'+s.id
+let legacyWeek,legacyMarks
+function legacyKeys(s){
+ if(legacyWeek!==week){
+  legacyMarks=new Map()
+  const prefix=markPrefix()
+  for(const key of Object.keys(localStorage)){
+   if(!key.startsWith(prefix))continue
+   const parts=key.slice(prefix.length).split(':')
+   if(parts.length!==2||parts[0]==='student')continue
+   if(!legacyMarks.has(parts[1]))legacyMarks.set(parts[1],[])
+   legacyMarks.get(parts[1]).push(key)
+  }
+  legacyWeek=week
+ }
+ return legacyMarks.get(String(s.id))||[]
+}
+function markedKey(s){
+ const key=sentKey(s)
+ return localStorage.getItem(key)?key:legacyKeys(s).find(k=>localStorage.getItem(k))
+}
+function sent(s){const key=markedKey(s);return key?localStorage.getItem(key):null}
+function count(g){return g.pupils.filter(sent).length}
+function undoMark(s){
+ for(const key of [sentKey(s),...legacyKeys(s)]){
+  localStorage.removeItem(key);localStorage.removeItem(key+':auto')
+ }
+}
 function warning(s){
  if(current.status==='paused')return 'Группа на паузе.'
  if(current.days==='Расписание не задано'&&reportMissing(current,s))return 'Расписание ещё не задано.'
@@ -92,6 +122,7 @@ function saveQueue(q,group=current){
  localStorage.setItem(queueKey(group),JSON.stringify(q))
 }
 function businessNumber(s){
+ if(sent(s))return
  if(!/^7\d{10}$/.test(s.contact))return
  const url='https://wa.me/'+s.contact
  launchBusiness('intent://send?phone='+s.contact+'#Intent;scheme=whatsapp;package=com.whatsapp.w4b;S.browser_fallback_url='+encodeURIComponent(url)+';end')
@@ -106,8 +137,8 @@ function queuePlan(q){
  return {pending,remaining,skipped,blocked:todo.filter(s=>!canQueue(s))}
 }
 const familyKey=s=>/^7\d{10}$/.test(s.contact)?s.contact:''
-const sentKeyFor=(group,s)=>'feedback-v1:'+week+':'+group.id+':'+s.id
-const sentFor=(group,s)=>localStorage.getItem(sentKeyFor(group,s))
+const sentKeyFor=(group,s)=>sentKey(s)
+const sentFor=(group,s)=>sent(s)
 function canSendFor(group,s){
  return !!s.confirmed&&!!familyKey(s)&&!reportMissing(group,s)&&(pack.end===day()||!!directTicketFor(group,s))&&
   !s.lessons.some(l=>l.date>=pack.start&&l.date<=pack.end&&l.conflict)
@@ -120,13 +151,13 @@ function directTicketFor(group,s){
 // immediately after the first child, once per report, even across groups.
 // 4.4.1 could skip before handing over the image. Include those untouched
 // reports in a group run even when there are other, new reports.
-const chatFailed=(group,s)=>localStorage.getItem(sentKeyFor(group,s)+':why')==='c'
+const chatFailed=(group,s)=>localStorage.getItem(groupKey(group,s)+':why')==='c'
 function autoRoots(group,state){
  return group.pupils.filter(s=>!sentFor(group,s)&&state.pending!==s.id&&
   (!state.skip.includes(s.id)||chatFailed(group,s))&&directTicketFor(group,s)&&canSendFor(group,s))
 }
 function familyPlan(roots,retry=null,includeChatFailures=false){
- const families=new Map(),entries=[]
+ const families=new Map(),entries=[],included=new Set()
  for(const s of roots){
   const key=familyKey(s)
   if(key&&!families.has(key))families.set(key,[])
@@ -136,6 +167,9 @@ function familyPlan(roots,retry=null,includeChatFailures=false){
   for(const s of group.pupils){
    const family=families.get(familyKey(s))
    if(!family||sentFor(group,s)||q.pending===s.id||(q.skip.includes(s.id)&&s!==retry&&!(includeChatFailures&&chatFailed(group,s)))||!directTicketFor(group,s)||!canSendFor(group,s))continue
+   const pupil=String(s.id)
+   if(included.has(pupil))continue
+   included.add(pupil)
    family.push({group,s})
   }
  }
@@ -153,7 +187,7 @@ const batchKey=()=>queueKey()+':batch'
 function beginBatch(only,verified=true){
  const {pending,remaining}=queuePlan(queueState())
  if(!only&&pending&&!verified)return showQueue()
- const entries=familyPlan(only||(verified?autoRoots(current,queueState()):remaining),only?.[0],verified&&!only).slice(0,70)
+ const entries=familyPlan(only||(verified?autoRoots(current,queueState()):remaining),only?.[0],verified&&!only).filter(e=>!sent(e.s)).slice(0,70)
  if(!entries.length)return listGroup()
  const ids=entries.map(e=>e.group.id+'-'+e.s.id)
  const key=batchKey()
@@ -164,10 +198,10 @@ function beginBatch(only,verified=true){
  const record={checked:pack.checked,ids,session,originGroupId:current.id,entries:entries.map(e=>({groupId:e.group.id,id:e.s.id}))}
  localStorage.setItem(key,JSON.stringify(record))
  const tickets=entries.map(e=>directTicketFor(e.group,e.s)).join(',')
- const fallback=new URL('./install.html?v=45',location.href)
+ const fallback=new URL('./install.html?v=46',location.href)
  launchBusiness('intent://batch#Intent;scheme=sharifa-report;package=ru.sharifa.feedback;S.session='+session+';S.batch='+tickets+(only?';S.single=yes':'')+(verified?';S.verified=yes':'')+';S.causes=yes;S.browser_fallback_url='+encodeURIComponent(fallback.href)+';end')
 }
-function automatic(s){return localStorage.getItem(sentKey(s)+':auto')===sent(s)&&!!sent(s)}
+function automatic(s){const key=markedKey(s);return !!key&&localStorage.getItem(key+':auto')===localStorage.getItem(key)}
 const skipReason=code=>({
  l:'Уже была попытка отправки. Сверьте чат',
  i:'Не удалось подготовить фото',w:'Не удалось открыть WhatsApp Business',
@@ -207,13 +241,13 @@ function applyBatch(hash){
     if(!q.skip.includes(s.id))q.skip.push(s.id)
     saveQueue(q,group)
     const why=m[3]?.[i]||'x'
-    localStorage.setItem(keyFor+':why',why)
+    localStorage.setItem(groupKey(group,s)+':why',why)
     skippedReports.push({group,s,why});skips++;return
    }
    if(code==='a'){
     localStorage.setItem(keyFor+':auto',time);detected++
    }
-   localStorage.removeItem(keyFor+':why')
+   localStorage.removeItem(groupKey(group,s)+':why')
    localStorage.setItem(keyFor,time)
    handedOff.delete(keyFor)
    q.skip=q.skip.filter(id=>id!==s.id)
@@ -240,7 +274,10 @@ function applyBatch(hash){
  return true
 }
 window.addEventListener('storage',e=>{
- if(!pack||!e.key?.endsWith(':batch')||e.newValue!==null||sheet.open)return
+ if(!pack)return
+ const markChanged=e.key===null||e.key.startsWith(markPrefix())
+ if(markChanged)legacyWeek=null
+ if((!markChanged&&(!e.key.endsWith(':batch')||e.newValue!==null))||sheet.open)return
  if(current&&location.hash==='#group')listGroup()
  else if(!current&&page.querySelector('input[type=search]'))showGroups()
 })
@@ -280,7 +317,7 @@ function queueHome(p){
    nextReport(fresh)
   },'qskip').id='start-queue'
  }
- if(typeof snapshotVersion!=='undefined')link(other,'Установить помощник 4.5','./install.html?v=45').className='helperUpdate'
+ if(typeof snapshotVersion!=='undefined')link(other,'Установить помощник 4.6','./install.html?v=46').className='helperUpdate'
 }
 function queueUrl(){
  if(location.hash!=='#queue')history.replaceState(null,'',location.pathname+'#queue')
@@ -417,7 +454,7 @@ function showGroups(){
   hits.sort((a,b)=>a.s.full.localeCompare(b.s.full,'ru'))
   if(hits.length)add(list,'div','Ученики · '+hits.length,'resultLabel')
   for(const {g,s} of hits){
-   const done=localStorage.getItem('feedback-v1:'+week+':'+g.id+':'+s.id)
+   const done=sent(s)
    const item=add(list,'div','','item'+(done?' sent':''))
    const pick=()=>{openGroup(g,s.full)}
    const b=button(item,s.full,()=>{pick();chooseAction(s)},'foundPupil')
@@ -504,7 +541,7 @@ function listGroup(){
   }
   if(problem&&!done)add(b,'small',problem.replace(' Проверьте отчёт.',''))
   if(!done&&android&&queueState().skip.includes(s.id)){
-   add(b,'small',skipReason(localStorage.getItem(sentKey(s)+':why')),'warn')
+   add(b,'small',skipReason(localStorage.getItem(groupKey(current,s)+':why')),'warn')
   }
   if(!done&&handedOff.has(sentKey(s))){
    button(item,'Чат по номеру',()=>businessNumber(s),'byNumber').style.cssText='order:3;flex:1 0 100%'
@@ -535,13 +572,13 @@ function openSheet(s){
  sheet.scrollTop=0
 }
 function confirmSent(s){
- if(!canSend(s))return
+ if(sent(s)||!canSend(s))return
  const q=queueState()
  if(q.pending===s.id||q.skip.includes(s.id)){
   if(q.pending===s.id)q.pending=null
   q.skip=q.skip.filter(id=>id!==s.id);saveQueue(q)
  }
- localStorage.removeItem(sentKey(s)+':why')
+ localStorage.removeItem(groupKey(current,s)+':why')
  localStorage.setItem(sentKey(s),new Date().toISOString())
  sheet.close();listGroup()
 }
@@ -567,7 +604,7 @@ function details(s,reason){
  openSheet(s)
  const actions=el('details')
  add(actions,'summary','Другие способы')
- if(android&&s.contact&&s.confirmed)button(actions,'Чат по номеру · +'+s.contact,()=>businessNumber(s),'byNumber')
+ if(!sent(s)&&android&&s.contact&&s.confirmed)button(actions,'Чат по номеру · +'+s.contact,()=>businessNumber(s),'byNumber')
  const note=warning(s)
  if(note)add(box,'div',note,'warn')
  if(reason)add(box,'p',reason)
@@ -575,7 +612,7 @@ function details(s,reason){
  const reports=prepare(s),done=sent(s)
  if(done){
   add(box,'p',automatic(s)?'✓ Распознано нажатие «Отправить». Доставка не подтверждена.':'✓ Подтверждено '+stamp(done)+' МСК')
-  button(actions,'Отменить мою отметку',()=>{localStorage.removeItem(sentKey(s));localStorage.removeItem(sentKey(s)+':auto');sheet.close();listGroup()})
+  button(actions,'Отменить мою отметку',()=>{undoMark(s);sheet.close();listGroup()})
  }
  if(directTicket(s)&&!done){
   button(box,'Отправить автоматически',()=>{sheet.close();chooseAction(s)},'primary')
@@ -592,7 +629,7 @@ function details(s,reason){
  }
  if(canSend(s)&&!done){
   const a=link(actions,'Открыть WhatsApp с текстом',chatLink(s))
-  a.className='primary';a.target='_blank';a.onclick=()=>confirmation(s)
+  a.className='primary';a.target='_blank';a.onclick=e=>sent(s)?e.preventDefault():confirmation(s)
   add(actions,'small','Ссылка откроет чат с текстом. Добавьте изображение из загрузок перед отправкой.')
   button(actions,'Уже отправил вручную',()=>confirmation(s))
  }
