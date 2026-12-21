@@ -1,5 +1,5 @@
-const version='sharifa-feedback-pages-8e4fa88c4ab7'
-const shell=['./','./index.html','./engine.js','./engine.js?v=petra15','./mobile.css?v=petra15','./dispatch.dat','./jsQR.js','./open.html','./business.html','./queue.html','./flow.html','./petra.html','./groups.html?wa=business','./groups.html','./mobile.js?v=petra15','./mobile.js','./mobile.css','./app.webmanifest','./192.png','./512.png']
+const version='sharifa-feedback-pages-7660081700b4'
+const shell=['./','./index.html','./engine.js','./engine.js?v=petra16','./mobile.css?v=petra16','./dispatch.dat','./jsQR.js','./open.html','./business.html','./queue.html','./flow.html','./petra.html','./groups.html?wa=business','./groups.html','./mobile.js?v=petra16','./mobile.js','./mobile.css','./app.webmanifest','./192.png','./512.png']
 self.addEventListener('install',e=>e.waitUntil(caches.open(version).then(c=>c.addAll(shell)).then(()=>self.skipWaiting())))
 self.addEventListener('activate',e=>e.waitUntil((async()=>{for(const key of await caches.keys())if(key.startsWith('sharifa-feedback-pages-')&&key!==version)await caches.delete(key);await self.clients.claim()})()))
 self.addEventListener('fetch',e=>{

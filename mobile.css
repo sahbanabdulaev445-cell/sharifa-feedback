@@ -41,4 +41,20 @@
 .pupilList .item .warn{padding:4px 8px;width:fit-content;font-size:13px}
 @media(max-width:365px){.groupPanel{padding:14px}#auto-run{font-size:15px}.reportPeriod{font-size:12px}}
 
+.weekOverview{margin:14px 0 0;font-variant-numeric:tabular-nums}
+.weeklyCounts{display:grid;grid-template-columns: .8fr 1.15fr 1.15fr;gap:5px}
+.weeklyCounts button{padding:9px 0 7px;min-width:0;background:#eff4f7;color:#24485a;font-size:clamp(11px,3.2vw,14px);border:1px solid transparent;line-height:1.35}
+.weeklyCounts strong{font-size:23px;display:block}
+.weeklyCounts .weekSent,.weekNames .weekSent{background:#e5f6ee;color:#066348}
+.weeklyCounts .weekTodo{background:#fff5e3;color:#87500a}
+.weekOverview [aria-expanded=true]{border:1px solid currentColor}
+.weekOverview .bar{margin:9px 0 0;height:5px}
+.weekTools{display:flex;align-items:center;justify-content:space-between;font-size:12px;color:#496b69;gap:4px;min-height:31px}
+.weekTools .syncPhone{font-size:12px;min-height:38px;padding:5px;background:none;color:#07695e;text-decoration:underline;text-underline-offset:3px}
+.weekReview{width:100%;display:flex;align-items:center;justify-content:center;gap:7px;background:#fff2df;color:#874710;min-height:42px;padding:6px;font-size:14px}
+.weekNames{overflow:auto;max-height:42vh;overscroll-behavior:contain}
+.weekNames button{width:100%;display:block;padding:10px 12px;text-align:left;background:#f4f7f8;margin:4px 0;overflow-wrap:anywhere}
+.weekNames small{margin-top:3px;font-size:12px}
+.syncResult{color:#086a5a}
+
 .import-file{width:100%;margin:10px 0}#lock{width:auto}#page video{margin:12px auto}button[hidden],input[hidden]{display:none}.group-row button{display:flex;align-items:center;width:100%;background:#fff;margin:8px 0;border:1px solid #dce8e7;min-height:60px;text-align:left}.group-row small{margin-left:auto}.group-row .badge{padding-left:12px;color:#0b7563;font-size:21px}
