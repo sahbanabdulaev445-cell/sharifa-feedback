@@ -57,4 +57,13 @@
 .weekNames small{margin-top:3px;font-size:12px}
 .syncResult{color:#086a5a}
 
+.queueDone{border-radius:14px;background:#dff7e9;color:#076145;padding:13px;text-align:center;font-weight:650}
+.pupilList .item.sent{background:#e8f8ee;border-left:4px solid #1b9466}
+.pupilList .item.sent .pupil,.pupilList .item.sent .sentLabel{color:#086345}
+.pupilList .item.sent .sentLabel{font-weight:650}
+#auto-run[disabled]{opacity:.75}
+#auto-run span{flex:none}
+.queueExtra{margin:12px auto}
+@media(max-width:385px){#auto-run{font-size:14px;gap:7px;padding:10px 6px}}
+
 .import-file{width:100%;margin:10px 0}#lock{width:auto}#page video{margin:12px auto}button[hidden],input[hidden]{display:none}.group-row button{display:flex;align-items:center;width:100%;background:#fff;margin:8px 0;border:1px solid #dce8e7;min-height:60px;text-align:left}.group-row small{margin-left:auto}.group-row .badge{padding-left:12px;color:#0b7563;font-size:21px}
